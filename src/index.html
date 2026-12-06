@@ -1,0 +1,1096 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Template Hoster</title>
+  <style>
+    :root { --bg:#111315; --panel:#1a1d21; --panel2:#22262b; --line:#3a3f45; --text:#f3f4f6; --muted:#a7b0ba; --accent:#7dd3a7; --danger:#ef6a6a; --warn:#f2c14e; }
+    * { box-sizing: border-box; }
+    body { margin:0; font:14px/1.4 ui-sans-serif, system-ui, sans-serif; color:var(--text); background:var(--bg); }
+    button, input, textarea, select { font:inherit; color:inherit; }
+    button { background:#2a2f35; border:1px solid var(--line); padding:8px 10px; border-radius:6px; cursor:pointer; }
+    button:hover { background:#333941; }
+    button.primary { background:#245a42; border-color:#2f7a59; }
+    button.danger { background:#5a2424; border-color:#7a2f2f; }
+    button.small { padding:4px 8px; font-size:12px; }
+    input, textarea { width:100%; background:#121416; border:1px solid var(--line); padding:8px; border-radius:6px; }
+    textarea { min-height:90px; resize:vertical; font-family: ui-monospace, SFMono-Regular, monospace; font-size:12px; }
+    .app { display:grid; grid-template-columns: 320px 420px 1fr; min-height:100vh; }
+    .pane { border-right:1px solid var(--line); min-width:0; }
+    .pane:last-child { border-right:0; }
+    .pad { padding:14px; }
+    h1,h2,h3 { margin:0 0 10px 0; font-weight:600; }
+    h1 { font-size:20px; }
+    h2 { font-size:15px; color:var(--muted); }
+    .muted { color:var(--muted); }
+    .row { display:flex; gap:8px; align-items:center; }
+    .row > * { flex:1; }
+    .row > .shrink { flex:0 0 auto; }
+    .stack { display:flex; flex-direction:column; gap:10px; }
+    .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
+    .list { display:flex; flex-direction:column; gap:6px; }
+    .list button { text-align:left; width:100%; }
+    .list button.active { outline:2px solid var(--accent); }
+    .kv { display:grid; grid-template-columns: 120px 1fr; gap:8px; align-items:center; }
+    .template-card { background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:10px; margin-bottom:10px; }
+    .template-card h3 { font-size:14px; margin-bottom:8px; }
+    .source-row { display:flex; gap:6px; margin-bottom:6px; }
+    .source-row input { flex:1; }
+    .topbar { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px; }
+    .status { min-height:20px; color:var(--muted); margin-top:8px; white-space:pre-wrap; }
+    .status.error { color:var(--danger); }
+    .status.ok { color:var(--accent); }
+    #canvasWrap { position:relative; height: calc(100vh - 0px); overflow:hidden; background-color:#1b1f24;
+      background-image:
+        linear-gradient(45deg, #24282d 25%, transparent 25%),
+        linear-gradient(-45deg, #24282d 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #24282d 75%),
+        linear-gradient(-45deg, transparent 75%, #24282d 75%);
+      background-size: 32px 32px;
+      background-position: 0 0, 0 16px, 16px -16px, -16px 0px;
+    }
+    #preview { position:absolute; inset:0; width:100%; height:100%; display:block; cursor:grab; }
+    #preview.dragging { cursor:grabbing; }
+    .overlay-info { position:absolute; left:10px; top:10px; background:rgba(0,0,0,.55); border:1px solid #444; padding:8px 10px; border-radius:6px; font-size:12px; pointer-events:none; }
+    .pill { display:inline-block; padding:2px 6px; border-radius:999px; background:#333; color:#ddd; font-size:12px; }
+    .hidden { display:none !important; }
+    @media (max-width: 1200px) { .app { grid-template-columns: 1fr; } #canvasWrap { height: 60vh; } .pane { border-right:0; border-bottom:1px solid var(--line); } }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="pane pad">
+      <div class="topbar">
+        <div>
+          <h1>Template Hoster</h1>
+          <div class="muted" id="authState">Loading...</div>
+        </div>
+        <button id="logoutBtn" class="hidden small">Logout</button>
+      </div>
+
+      <div id="setupCard" class="card stack hidden">
+        <h2>First-time setup</h2>
+        <div class="muted">Create the first admin account.</div>
+        <input id="setupUser" placeholder="Username" />
+        <input id="setupPass" type="password" placeholder="Password (min 8 chars)" />
+        <button class="primary" id="setupBtn">Create admin</button>
+      </div>
+
+      <div id="loginCard" class="card stack hidden">
+        <h2>Login</h2>
+        <input id="loginUser" placeholder="Username" />
+        <input id="loginPass" type="password" placeholder="Password" />
+        <button class="primary" id="loginBtn">Login</button>
+      </div>
+
+      <div id="authedLeft" class="hidden stack">
+        <div class="card stack">
+          <div class="row" style="align-items:flex-end;">
+            <div><h2>Templates</h2></div>
+            <button id="newTemplateBtn" class="small shrink">New</button>
+            <button id="refreshBtn" class="small shrink">Refresh</button>
+          </div>
+          <div id="templateList" class="list"></div>
+        </div>
+
+        <div class="card stack">
+          <div class="row"><h2 style="margin:0">Live activity</h2><span id="wsStatus" class="pill">offline</span></div>
+          <div id="wsPresence" class="muted">No live connection.</div>
+          <div id="wsLog" style="max-height:180px; overflow:auto; font-size:12px; display:flex; flex-direction:column; gap:6px;"></div>
+        </div>
+
+        <div class="card stack">
+          <h2>Account</h2>
+          <input id="newPassword" type="password" placeholder="New password (min 8 chars)" />
+          <button id="changePwBtn">Change my password</button>
+        </div>
+
+        <div id="adminCard" class="card stack hidden">
+          <h2>Users (admin)</h2>
+          <div id="userList" class="list"></div>
+          <h3 style="margin-top:8px;">Create user</h3>
+          <input id="newUserName" placeholder="Username" />
+          <input id="newUserPass" type="password" placeholder="Password" />
+          <label class="row" style="flex:0"><input id="newUserAdmin" type="checkbox" class="shrink" style="width:auto" /> <span class="shrink">Admin</span></label>
+          <button id="createUserBtn">Create user</button>
+        </div>
+      </div>
+      <div id="status" class="status"></div>
+    </div>
+
+    <div class="pane pad">
+      <div class="topbar">
+        <h2 id="editorTitle">Template editor</h2>
+        <div class="row" style="max-width:340px">
+          <button id="metricsBtn" class="small shrink">Metrics</button>
+          <button id="saveBtn" class="primary">Save</button>
+          <button id="deleteBtn" class="danger">Delete</button>
+        </div>
+      </div>
+      <div id="metricsPanel" class="hidden stack">
+        <div class="card stack">
+          <div class="row"><h2 style="margin:0">Metrics</h2><button id="closeMetricsBtn" class="small shrink">Close</button></div>
+          <div class="muted">Template JSON opens (no userscript changes). Locations use Cloudflare country header when available.</div>
+          <div id="metricsSummary" class="row"></div>
+        </div>
+        <div class="card stack">
+          <h2>Opens over time</h2>
+          <div id="chartDays"></div>
+        </div>
+        <div class="card stack">
+          <h2>Opens by template</h2>
+          <div id="chartTemplates"></div>
+        </div>
+        <div class="card stack">
+          <h2>Visits after last update</h2>
+          <div id="chartSinceUpdate"></div>
+        </div>
+        <div class="card stack">
+          <h2>Devices</h2>
+          <div id="chartDevices"></div>
+        </div>
+        <div class="card stack">
+          <h2>Countries</h2>
+          <div id="chartCountries"></div>
+        </div>
+        <div class="card stack">
+          <h2>Recent opens</h2>
+          <div id="recentOpens" style="max-height:300px;overflow:auto;font-size:12px"></div>
+        </div>
+      </div>
+      <div id="editorEmpty" class="muted">Select or create a template.</div>
+      <div id="editor" class="hidden stack">
+        <div class="card stack">
+          <div class="kv"><label>Slug</label><input id="slug" placeholder="my-template" /></div>
+          <div class="kv"><label>Title</label><input id="title" placeholder="Display title" /></div>
+          <div class="kv"><label>Public JSON</label><input id="publicUrl" readonly /></div>
+          <div class="kv"><label>Faction</label><input id="faction" placeholder="Faction name" /></div>
+          <div class="kv"><label>Contact</label><input id="contact" placeholder="Contact" /></div>
+        </div>
+
+        <div class="card stack">
+          <h2>Canvas background</h2>
+          <div class="muted">Load the target canvas so you can place templates on it. For Ludwig, the page URL is enough (canvas image will be inferred).</div>
+          <div class="kv"><label>Canvas page URL</label><input id="canvasPageUrl" placeholder="https://fast.ludwig.gg/place" /></div>
+          <div class="kv"><label>Canvas image URL</label><input id="canvasImageUrl" placeholder="https://.../canvas.png" /></div>
+          <div class="row">
+            <button id="loadCanvasBtn" class="small">Load canvas</button>
+            <button id="refreshCanvasBtn" class="small">Refresh</button>
+            <button id="clearCanvasBtn" class="small">Clear</button>
+          </div>
+        </div>
+
+        <div class="card stack">
+          <div class="row"><h2 style="margin:0">Whitelist</h2><button id="addWhitelistBtn" class="small shrink">Add</button></div>
+          <div id="whitelistList"></div>
+        </div>
+
+        <div class="card stack">
+          <div class="row">
+            <h2 style="margin:0">Templates</h2>
+            <button id="collapseAllTemplatesBtn" class="small shrink">Close all</button>
+            <button id="addTemplateBtn" class="small shrink">Add template</button>
+          </div>
+          <div id="templatesList"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pane">
+      <div id="canvasWrap">
+        <canvas id="preview"></canvas>
+        <div class="overlay-info">
+          <div class="row" style="gap:8px; align-items:center;">
+            <strong style="flex:1">Canvas preview</strong>
+            <label class="shrink" style="font-size:12px; display:flex; gap:6px; align-items:center; pointer-events:auto; color:#f3f4f6;">
+              <input id="lockTemplateMove" type="checkbox" style="width:auto" /> Lock move
+            </label>
+          </div>
+          <div class="muted">Drag to pan. Middle mouse pans. Mouse wheel to zoom. Images are drawn at template X/Y.</div>
+          <div id="previewInfo" class="muted"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+<script>
+const $ = (id) => document.getElementById(id);
+let me = null;
+let templates = [];
+let current = null; // meta
+let dirty = false;
+
+function showStatus(msg, kind='') { const el=$('status'); el.textContent=msg||''; el.className='status ' + (kind||''); }
+function esc(s){ return (s??'').toString(); }
+function api(path, opts={}) {
+  opts.headers = opts.headers || {};
+  if (opts.body && !(opts.body instanceof FormData) && typeof opts.body !== 'string') {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(opts.body);
+  }
+  return fetch(path, { credentials: 'same-origin', ...opts }).then(async r => {
+    const text = await r.text();
+    let data = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+    if (!r.ok) throw new Error((data && data.error) || (typeof data==='string'&&data) || r.statusText);
+    return data;
+  });
+}
+
+async function loadMe() {
+  me = await api('/api/me');
+  $('authState').textContent = me.authenticated ? `Signed in as ${me.username}${me.is_admin ? ' (admin)' : ''}` : (me.has_users ? 'Not signed in' : 'No users yet');
+  $('setupCard').classList.toggle('hidden', me.has_users);
+  $('loginCard').classList.toggle('hidden', !me.has_users || me.authenticated);
+  $('authedLeft').classList.toggle('hidden', !me.authenticated);
+  $('logoutBtn').classList.toggle('hidden', !me.authenticated);
+  $('adminCard').classList.toggle('hidden', !(me.authenticated && me.is_admin));
+  if (me.authenticated) { await refreshTemplates(); if (me.is_admin) await refreshUsers(); connectWs(); }
+  else { templates=[]; current=null; renderList(); renderEditor(); try { ws?.close(); } catch {} ws=null; wsSetStatus('offline', false); wsPeers.clear(); wsRenderPresence(); }
+}
+
+async function refreshUsers() {
+  const users = await api('/api/users');
+  const box = $('userList'); box.innerHTML = '';
+  for (const u of users) {
+    const row = document.createElement('div'); row.className='row';
+    const label = document.createElement('div'); label.textContent = `${u.username}${u.is_admin?' (admin)':''}`; label.className='shrink'; label.style.flex='1';
+    const del = document.createElement('button'); del.textContent='Delete'; del.className='small danger shrink';
+    del.onclick = async () => { if (!confirm(`Delete user ${u.username}?`)) return; try { await api('/api/users/'+encodeURIComponent(u.id), {method:'DELETE'}); showStatus('User deleted','ok'); await refreshUsers(); } catch(e){ showStatus(e.message,'error'); } };
+    row.append(label, del); box.appendChild(row);
+  }
+}
+
+async function refreshTemplates() {
+  templates = await api('/api/templates');
+  renderList();
+}
+
+function renderList() {
+  const box = $('templateList'); box.innerHTML='';
+  if (!templates.length) { box.innerHTML = '<div class="muted">No templates yet.</div>'; return; }
+  for (const t of templates) {
+    const b = document.createElement('button');
+    b.textContent = `${t.title} (${t.slug})`;
+    b.className = (current && current.slug === t.slug) ? 'active' : '';
+    b.onclick = () => openTemplate(t.slug);
+    box.appendChild(b);
+  }
+}
+
+function emptyDocument() {
+  return { faction:'', contact:'', whitelist:[], templates:[] };
+}
+
+function newTemplateMeta() {
+  return { slug:'', title:'', document: emptyDocument(), owned_images:[], isNew:true };
+}
+
+async function openTemplate(slug) {
+  try {
+    current = await api('/api/templates/' + encodeURIComponent(slug));
+    current.isNew = false;
+    dirty = false;
+    renderList(); renderEditor(); drawPreview();
+    const imgUrl = inferCanvasImageUrl(current.canvas_page_url, current.canvas_image_url);
+    if (imgUrl) await loadCanvasBackground(imgUrl);
+    showStatus('Loaded template ' + slug, 'ok');
+  } catch(e) { showStatus(e.message, 'error'); }
+}
+
+function ensureDocument() {
+  if (!current.document) current.document = emptyDocument();
+  if (!Array.isArray(current.document.whitelist)) current.document.whitelist = [];
+  if (!Array.isArray(current.document.templates)) current.document.templates = [];
+  return current.document;
+}
+
+function renderEditor() {
+  const has = !!current;
+  $('metricsPanel').classList.add('hidden');
+  $('editor').classList.toggle('hidden', !has);
+  $('editorEmpty').classList.toggle('hidden', has);
+  $('deleteBtn').disabled = !has || !!current?.isNew;
+  $('slug').disabled = !has || !current?.isNew;
+  if (!has) { $('editorTitle').textContent = 'Template editor'; drawPreview(); return; }
+  const doc = ensureDocument();
+  $('editorTitle').textContent = current.isNew ? 'New template' : `Editing: ${current.slug}`;
+  $('slug').value = current.slug || '';
+  $('title').value = current.title || '';
+  $('publicUrl').value = current.slug ? (location.origin + '/t/' + encodeURIComponent(current.slug) + '.json') : '';
+  $('faction').value = doc.faction || '';
+  $('contact').value = doc.contact || '';
+  $('canvasPageUrl').value = current.canvas_page_url || '';
+  $('canvasImageUrl').value = current.canvas_image_url || '';
+  renderWhitelist();
+  renderTemplateEntries();
+}
+
+function renderWhitelist() {
+  const doc = ensureDocument();
+  const box = $('whitelistList'); box.innerHTML = '';
+  doc.whitelist.forEach((w, i) => {
+    const row = document.createElement('div'); row.className='template-card';
+    row.innerHTML = `<div class="row" style="margin-bottom:8px"><strong style="flex:1">Entry ${i+1}</strong><button class="small danger shrink" data-act="del">Remove</button></div>
+      <div class="kv"><label>Name</label><input data-k="name" value="${esc(w.name||'')}" placeholder="Name"></div>
+      <div class="kv" style="margin-top:8px"><label>URL</label><input data-k="url" value="${esc(w.url||'')}" placeholder="https://.../template.json"></div>`;
+    row.querySelector('[data-act="del"]').onclick = () => { doc.whitelist.splice(i,1); dirty=true; renderWhitelist(); };
+    row.querySelectorAll('input').forEach(inp => inp.oninput = (e) => { w[e.target.dataset.k] = e.target.value; dirty=true; });
+    box.appendChild(row);
+  });
+  if (!doc.whitelist.length) box.innerHTML = '<div class="muted">No whitelist entries.</div>';
+}
+
+function numOrNull(v) { if (v === '' || v === null || v === undefined) return null; const n = Number(v); return Number.isFinite(n) ? n : null; }
+function intOrNull(v) { const n = numOrNull(v); return n===null ? null : Math.trunc(n); }
+function boolOrNull(v) { if (v === 'null' || v === '') return null; return v === 'true'; }
+
+function renderTemplateEntries() {
+  const doc = ensureDocument();
+  const box = $('templatesList'); box.innerHTML = '';
+  doc.templates.forEach((t, i) => {
+    if (!Array.isArray(t.sources)) t.sources = [];
+    const state = ui(t);
+    const card = document.createElement('div'); card.className='template-card';
+    card.draggable = true;
+    card.dataset.index = String(i);
+    card.innerHTML = `
+      <div class="row" style="margin-bottom:8px">
+        <button class="small shrink" data-act="toggle" title="Collapse/expand">${state.collapsed ? '▸' : '▾'}</button>
+        <span class="shrink muted" style="cursor:grab;user-select:none" title="Drag to reorder">⠿</span>
+        <h3 style="flex:1;margin:0">Template ${i+1}: ${esc(t.name||'Untitled')}</h3>
+        <button class="small shrink" data-act="up">Up</button>
+        <button class="small shrink" data-act="down">Down</button>
+        <button class="small danger shrink" data-act="del">Remove</button>
+      </div>
+      <div data-body class="${state.collapsed ? 'hidden' : ''}">
+      <div class="kv"><label>Name</label><input data-k="name" value="${esc(t.name||'')}"></div>
+      <div class="kv" style="margin-top:8px"><label>X</label><input data-k="x" type="number" value="${esc(t.x ?? 0)}"></div>
+      <div class="kv" style="margin-top:8px"><label>Y</label><input data-k="y" type="number" value="${esc(t.y ?? 0)}"></div>
+      <div class="kv" style="margin-top:8px"><label>Frame width</label><input data-k="frameWidth" type="number" placeholder="(full image)" value="${t.frameWidth ?? ''}"></div>
+      <div class="kv" style="margin-top:8px"><label>Frame height</label><input data-k="frameHeight" type="number" placeholder="(full image)" value="${t.frameHeight ?? ''}"></div>
+      <div class="kv" style="margin-top:8px"><label>Frame count</label><input data-k="frameCount" type="number" min="1" value="${t.frameCount ?? 1}"></div>
+      <div class="kv" style="margin-top:8px"><label>Seconds/frame</label><input data-k="secondsPerFrame" type="number" step="any" placeholder="(Infinity)" value="${t.secondsPerFrame ?? ''}"></div>
+      <div class="kv" style="margin-top:8px"><label>Start timestamp</label><input data-k="startTimestamp" type="number" step="any" value="${t.startTimestamp ?? 0}"></div>
+      <div class="kv" style="margin-top:8px"><label>Looping</label><select data-k="looping"><option value="null">(default)</option><option value="true">true</option><option value="false">false</option></select></div>
+      <div class="kv" style="margin-top:8px"><label>Priority</label><input data-k="priority" type="number" placeholder="(none)" value="${t.priority ?? ''}"></div>
+      <div class="kv" style="margin-top:8px"><label>Blink ms</label><input data-k="blinkingPeriodMillis" type="number" placeholder="(none)" value="${t.blinkingPeriodMillis ?? ''}"></div>
+      <div style="margin-top:10px">
+        <div class="row" style="margin-bottom:6px"><strong style="flex:1">Sources</strong><button class="small shrink" data-act="addsrc">Add source</button></div>
+        <div data-sources></div>
+        <div class="row" style="margin-top:8px">
+          <input type="file" accept="image/*" data-upload class="shrink" style="flex:1" />
+          <button class="small shrink" data-act="upload">Upload image</button>
+        </div>
+        <div class="muted" style="margin-top:6px">Uploaded images get versioned names for Cloudflare caching. Replacing/removing references removes old owned files on save/delete.</div>
+      </div>
+      </div>`;
+    card.querySelector('[data-k="looping"]').value = (t.looping===true?'true':t.looping===false?'false':'null');
+    card.querySelector('[data-act="toggle"]').onclick = () => { state.collapsed = !state.collapsed; renderTemplateEntries(); };
+    card.querySelector('[data-act="del"]').onclick = () => { doc.templates.splice(i,1); dirty=true; renderTemplateEntries(); drawPreview(); };
+    card.querySelector('[data-act="up"]').onclick = () => { if (i===0) return; [doc.templates[i-1],doc.templates[i]]=[doc.templates[i],doc.templates[i-1]]; dirty=true; renderTemplateEntries(); drawPreview(); };
+    card.querySelector('[data-act="down"]').onclick = () => { if (i>=doc.templates.length-1) return; [doc.templates[i+1],doc.templates[i]]=[doc.templates[i],doc.templates[i+1]]; dirty=true; renderTemplateEntries(); drawPreview(); };
+    card.querySelector('[data-act="addsrc"]').onclick = () => { t.sources.push(''); dirty=true; renderTemplateEntries(); };
+    card.querySelector('[data-act="upload"]').onclick = async () => {
+      const file = card.querySelector('[data-upload]').files[0];
+      if (!file) return showStatus('Choose an image file first','error');
+      if (current.isNew) return showStatus('Save the template first before uploading images','error');
+      try {
+        const fd = new FormData(); fd.append('file', file);
+        const res = await api('/api/templates/' + encodeURIComponent(current.slug) + '/images', { method:'POST', body: fd });
+        t.sources.push(res.url);
+        dirty = true;
+        renderTemplateEntries(); drawPreview();
+        showStatus('Image uploaded: ' + res.filename, 'ok');
+      } catch(e) { showStatus(e.message,'error'); }
+    };
+    card.querySelectorAll('[data-k]').forEach(inp => inp.oninput = (e) => {
+      const k = e.target.dataset.k;
+      if (k==='name') t.name = e.target.value;
+      else if (k==='x' || k==='y') t[k] = intOrNull(e.target.value) ?? 0;
+      else if (k==='frameWidth' || k==='frameHeight' || k==='frameCount' || k==='startTimestamp' || k==='priority' || k==='blinkingPeriodMillis') t[k] = intOrNull(e.target.value);
+      else if (k==='secondsPerFrame') t[k] = numOrNull(e.target.value);
+      else if (k==='looping') t[k] = boolOrNull(e.target.value);
+      dirty = true;
+      if (k==='name') card.querySelector('h3').textContent = `Template ${i+1}: ${t.name||'Untitled'}`;
+      drawPreview();
+    });
+
+    const srcBox = card.querySelector('[data-sources]');
+    t.sources.forEach((s, si) => {
+      const row = document.createElement('div'); row.className='source-row';
+      const inp = document.createElement('input'); inp.value = s; inp.placeholder='https://... or /i/...';
+      inp.oninput = (e) => { t.sources[si] = e.target.value; dirty=true; drawPreview(); };
+      const rm = document.createElement('button'); rm.className='small danger shrink'; rm.textContent='X';
+      rm.onclick = () => { t.sources.splice(si,1); dirty=true; renderTemplateEntries(); drawPreview(); };
+      row.append(inp, rm); srcBox.appendChild(row);
+    });
+    if (!t.sources.length) srcBox.innerHTML = '<div class="muted">No sources. Upload an image or add a URL.</div>';
+
+    // Drag to reorder
+    card.addEventListener('dragstart', (e) => {
+      if (e.target.closest('input,select,textarea,button')) { e.preventDefault(); return; }
+      dragTemplateIndex = i;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(i));
+      card.style.opacity = '0.5';
+    });
+    card.addEventListener('dragend', () => { dragTemplateIndex = null; card.style.opacity = ''; box.querySelectorAll('.template-card').forEach(c => c.style.outline=''); setActiveCanvasTemplate(activeCanvasTemplateIndex); });
+    card.addEventListener('dragover', (e) => {
+      if (dragTemplateIndex === null || dragTemplateIndex === i) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      card.style.outline = '2px solid var(--accent)';
+    });
+    card.addEventListener('dragleave', () => { card.style.outline=''; setActiveCanvasTemplate(activeCanvasTemplateIndex); });
+    card.addEventListener('drop', (e) => {
+      e.preventDefault();
+      card.style.outline='';
+      const from = dragTemplateIndex;
+      if (from === null || from === i) return;
+      const [moved] = doc.templates.splice(from, 1);
+      const to = from < i ? i - 1 : i;
+      doc.templates.splice(to, 0, moved);
+      dirty = true;
+      renderTemplateEntries();
+      drawPreview();
+    });
+
+    box.appendChild(card);
+  });
+  if (!doc.templates.length) box.innerHTML = '<div class="muted">No template entries. Add one.</div>';
+  if (activeCanvasTemplateIndex !== null && activeCanvasTemplateIndex >= doc.templates.length) activeCanvasTemplateIndex = null;
+  setActiveCanvasTemplate(activeCanvasTemplateIndex);
+}
+
+async function saveCurrent() {
+  if (!current) return;
+  const doc = ensureDocument();
+  current.slug = $('slug').value.trim();
+  current.title = $('title').value.trim();
+  doc.faction = $('faction').value;
+  doc.contact = $('contact').value;
+  current.canvas_page_url = $('canvasPageUrl').value.trim() || null;
+  current.canvas_image_url = $('canvasImageUrl').value.trim() || null;
+  // clean empty whitelist entries? keep as-is; server normalizes
+  try {
+    const collapsed = (doc.templates || []).map(t => !!ui(t).collapsed);
+    let saved;
+    const payload = { title: current.title, document: doc, canvas_page_url: current.canvas_page_url, canvas_image_url: current.canvas_image_url };
+    if (current.isNew) {
+      saved = await api('/api/templates', { method:'POST', body: { slug: current.slug, ...payload } });
+    } else {
+      saved = await api('/api/templates/' + encodeURIComponent(current.slug), { method:'PUT', body: payload });
+    }
+    current = saved; current.isNew = false; dirty = false;
+    (current.document?.templates || []).forEach((t, i) => { ui(t).collapsed = !!collapsed[i]; });
+    showStatus('Saved', 'ok');
+    await refreshTemplates();
+    renderList(); renderEditor(); drawPreview();
+  } catch(e) { showStatus(e.message, 'error'); }
+}
+
+async function deleteCurrent() {
+  if (!current || current.isNew) return;
+  if (!confirm(`Delete template "${current.slug}"? This also deletes owned images.`)) return;
+  try {
+    await api('/api/templates/' + encodeURIComponent(current.slug), { method:'DELETE' });
+    showStatus('Deleted ' + current.slug, 'ok');
+    current = null; dirty = false;
+    await refreshTemplates();
+    renderList(); renderEditor(); drawPreview();
+  } catch(e) { showStatus(e.message, 'error'); }
+}
+
+function inferCanvasImageUrl(pageUrl, imageUrl) {
+  imageUrl = (imageUrl||'').trim();
+  if (imageUrl) return imageUrl;
+  pageUrl = (pageUrl||'').trim();
+  if (!pageUrl) return '';
+  try {
+    const u = new URL(pageUrl);
+    // Ludwig /place: use the canvas snapshot image
+    if (/ludwig\.gg$/i.test(u.hostname) && /\/place\/?$/i.test(u.pathname)) {
+      return u.origin + '/place/canvas.png';
+    }
+  } catch {}
+  return '';
+}
+
+function fmtTs(ts) {
+  if (!ts) return '-';
+  const d = new Date(ts * 1000);
+  return d.toISOString().replace('T',' ').slice(0,19) + ' UTC';
+}
+
+function barChart(entries, opts={}) {
+  const max = Math.max(1, ...entries.map(e => e.value));
+  const width = opts.width || 520;
+  const barH = 18;
+  const gap = 6;
+  const labelW = opts.labelW || 140;
+  const height = entries.length * (barH + gap) + 10;
+  if (!entries.length) return '<div class="muted">No data yet.</div>';
+  const rows = entries.map((e, i) => {
+    const y = i * (barH + gap);
+    const w = Math.max(2, Math.round((e.value / max) * (width - labelW - 60)));
+    const color = e.color || '#7dd3a7';
+    return `<g transform="translate(0,${y})">
+      <text x="${labelW-6}" y="13" text-anchor="end" fill="#c9d1d9" font-size="12">${esc(e.label)}</text>
+      <rect x="${labelW}" y="0" width="${w}" height="${barH}" rx="3" fill="${color}"></rect>
+      <text x="${labelW + w + 6}" y="13" fill="#f3f4f6" font-size="12">${e.value}${e.suffix||''}</text>
+    </g>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${width} ${height}" width="100%" style="max-width:${width}px;display:block">${rows}</svg>`;
+}
+
+function lineChart(points, opts={}) {
+  if (!points.length) return '<div class="muted">No data yet.</div>';
+  const width = opts.width || 560;
+  const height = opts.height || 220;
+  const pad = {l:40,r:10,t:10,b:30};
+  const maxY = Math.max(1, ...points.map(p => p.value));
+  const innerW = width - pad.l - pad.r;
+  const innerH = height - pad.t - pad.b;
+  const xs = points.map((p,i) => pad.l + (points.length===1 ? innerW/2 : i*(innerW/(points.length-1))));
+  const ys = points.map(p => pad.t + innerH - (p.value/maxY)*innerH);
+  const path = xs.map((x,i)=>`${i===0?'M':'L'} ${x.toFixed(1)} ${ys[i].toFixed(1)}`).join(' ');
+  const dots = xs.map((x,i)=>`<circle cx="${x.toFixed(1)}" cy="${ys[i].toFixed(1)}" r="3" fill="#7dd3a7"><title>${esc(points[i].label)}: ${points[i].value}</title></circle>`).join('');
+  const yLabels = [0, Math.ceil(maxY/2), maxY].map(v => {
+    const y = pad.t + innerH - (v/maxY)*innerH;
+    return `<line x1="${pad.l}" y1="${y}" x2="${width-pad.r}" y2="${y}" stroke="#333" /><text x="${pad.l-6}" y="${y+4}" text-anchor="end" fill="#aaa" font-size="11">${v}</text>`;
+  }).join('');
+  const xEvery = Math.max(1, Math.ceil(points.length / 8));
+  const xLabels = points.map((p,i) => (i % xEvery === 0 || i===points.length-1) ? `<text x="${xs[i].toFixed(1)}" y="${height-6}" text-anchor="middle" fill="#aaa" font-size="10">${esc(p.label.slice(5))}</text>` : '').join('');
+  return `<svg viewBox="0 0 ${width} ${height}" width="100%" style="max-width:${width}px;display:block">
+    ${yLabels}
+    <path d="${path}" fill="none" stroke="#7dd3a7" stroke-width="2"/>
+    ${dots}
+    ${xLabels}
+  </svg>`;
+}
+
+async function showMetrics() {
+  try {
+    const data = await api('/api/metrics');
+    const m = data.metrics || {};
+    $('editor').classList.add('hidden');
+    $('editorEmpty').classList.add('hidden');
+    $('metricsPanel').classList.remove('hidden');
+    $('editorTitle').textContent = 'Metrics';
+    $('metricsSummary').innerHTML = `
+      <div class="card" style="flex:1"><div class="muted">Total opens</div><div style="font-size:24px">${m.total_opens||0}</div></div>
+      <div class="card" style="flex:1"><div class="muted">Unique visitors</div><div style="font-size:24px">${m.unique_visitors||0}</div></div>
+      <div class="card" style="flex:1"><div class="muted">Tracked templates</div><div style="font-size:24px">${Object.keys(m.by_template||{}).length}</div></div>`;
+
+    const days = Object.entries(m.by_day||{}).sort((a,b)=>a[0].localeCompare(b[0])).slice(-30);
+    $('chartDays').innerHTML = lineChart(days.map(([k,v]) => ({label:k, value:v})));
+
+    const tpls = Object.entries(m.by_template||{}).sort((a,b)=>b[1]-a[1]).slice(0,15);
+    $('chartTemplates').innerHTML = barChart(tpls.map(([k,v]) => ({label:k, value:v})));
+
+    const since = Object.entries(m.opens_since_update||{}).map(([slug,v]) => {
+      const upd = (data.template_updates||{})[slug];
+      return { label: slug, value: v, suffix: upd ? ` (updated ${fmtTs(upd)})` : '' };
+    }).sort((a,b)=>b.value-a.value).slice(0,15);
+    $('chartSinceUpdate').innerHTML = barChart(since, {width:720, labelW:160});
+
+    const devices = Object.entries(m.by_device||{}).sort((a,b)=>b[1]-a[1]);
+    $('chartDevices').innerHTML = barChart(devices.map(([k,v]) => ({label:k, value:v, color:'#93c5fd'})));
+
+    const countries = Object.entries(m.by_country||{}).sort((a,b)=>b[1]-a[1]).slice(0,15);
+    $('chartCountries').innerHTML = barChart(countries.map(([k,v]) => ({label:k, value:v, color:'#f2c14e'})));
+
+    const recent = (m.recent||[]).slice().reverse().slice(0,100);
+    $('recentOpens').innerHTML = recent.length ? `<table style="width:100%;border-collapse:collapse">
+      <thead><tr><th style="text-align:left;padding:4px;border-bottom:1px solid #444">Time</th><th style="text-align:left;padding:4px;border-bottom:1px solid #444">Template</th><th style="text-align:left;padding:4px;border-bottom:1px solid #444">Country</th><th style="text-align:left;padding:4px;border-bottom:1px solid #444">Device</th></tr></thead>
+      <tbody>${recent.map(e=>`<tr><td style="padding:4px;border-bottom:1px solid #2a2a2a">${esc(fmtTs(e.ts))}</td><td style="padding:4px;border-bottom:1px solid #2a2a2a">${esc(e.slug)}</td><td style="padding:4px;border-bottom:1px solid #2a2a2a">${esc(e.country)}</td><td style="padding:4px;border-bottom:1px solid #2a2a2a">${esc(e.device)}</td></tr>`).join('')}</tbody></table>` : '<div class="muted">No opens recorded yet.</div>';
+  } catch(e) {
+    showStatus(e.message, 'error');
+  }
+}
+
+function closeMetrics() {
+  $('metricsPanel').classList.add('hidden');
+  renderEditor();
+}
+
+// --- Live websocket ---
+let ws = null;
+let wsReconnectTimer = null;
+let wsHelloUser = null;
+const wsPeers = new Map(); // username -> lastSeen
+let editingSendTimer = null;
+
+function wsSetStatus(text, ok) {
+  const el = $('wsStatus');
+  if (!el) return;
+  el.textContent = text;
+  el.style.background = ok ? '#245a42' : '#333';
+  el.style.color = ok ? '#d7fff0' : '#ddd';
+}
+
+function wsRenderPresence() {
+  const el = $('wsPresence');
+  if (!el) return;
+  const names = Array.from(wsPeers.keys());
+  if (!names.length) { el.textContent = 'No other editors connected.'; return; }
+  el.textContent = 'Online: ' + names.join(', ');
+}
+
+function wsLog(line) {
+  const box = $('wsLog');
+  if (!box) return;
+  const div = document.createElement('div');
+  div.style.padding = '6px 8px';
+  div.style.border = '1px solid #333';
+  div.style.borderRadius = '6px';
+  div.style.background = '#151719';
+  div.textContent = line;
+  box.prepend(div);
+  while (box.children.length > 40) box.removeChild(box.lastChild);
+}
+
+function connectWs() {
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+  if (!me?.authenticated) return;
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const url = proto + '//' + location.host + '/api/ws';
+  try { ws = new WebSocket(url); } catch (e) { wsSetStatus('offline', false); return; }
+  wsSetStatus('connecting...', false);
+  ws.onopen = () => {
+    wsSetStatus('live', true);
+    wsPeers.clear();
+    wsRenderPresence();
+    wsLog('Connected to live updates.');
+  };
+  ws.onclose = () => {
+    wsSetStatus('offline', false);
+    wsPeers.clear();
+    wsRenderPresence();
+    if (me?.authenticated) {
+      clearTimeout(wsReconnectTimer);
+      wsReconnectTimer = setTimeout(connectWs, 2000);
+    }
+  };
+  ws.onerror = () => { try { ws.close(); } catch {} };
+  ws.onmessage = async (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    const type = msg.type;
+    if (type === 'hello') {
+      wsHelloUser = msg.user || null;
+      return;
+    }
+    if (type === 'presence') {
+      const by = msg.by;
+      if (!by || by === wsHelloUser) return;
+      if (msg.kind === 'join') wsPeers.set(by, Date.now());
+      if (msg.kind === 'leave') wsPeers.delete(by);
+      wsRenderPresence();
+      wsLog(`${by} ${msg.kind === 'join' ? 'joined' : 'left'}`);
+      return;
+    }
+    if (type === 'editing') {
+      const by = msg.by;
+      if (!by || by === wsHelloUser) return;
+      wsPeers.set(by, Date.now());
+      wsRenderPresence();
+      const slug = msg.slug ? ` (${msg.slug})` : '';
+      const field = msg.field ? `: ${msg.field}` : '';
+      wsLog(`${by} is editing${slug}${field}`);
+      return;
+    }
+    if (type === 'template_saved' || type === 'template_created' || type === 'template_deleted') {
+      const by = msg.by || 'someone';
+      const slug = msg.slug || '';
+      const verb = type === 'template_saved' ? 'saved' : type === 'template_created' ? 'created' : 'deleted';
+      if (by !== wsHelloUser) wsLog(`${by} ${verb} template ${slug}`);
+      // refresh list
+      try { await refreshTemplates(); } catch {}
+      if (type === 'template_deleted' && current && current.slug === slug && by !== wsHelloUser) {
+        current = null;
+        renderList();
+        renderEditor();
+        showStatus(`Template ${slug} was deleted by ${by}`, 'error');
+      } else if (type === 'template_saved' && current && current.slug === slug && by !== wsHelloUser) {
+        // If we have local unsaved changes, don't clobber; just warn.
+        if (dirty) {
+          showStatus(`Template ${slug} was saved by ${by}. You have unsaved local changes.`, 'error');
+        } else {
+          try {
+            const fresh = await api('/api/templates/' + encodeURIComponent(slug));
+            const collapsed = (current.document?.templates || []).map(t => !!ui(t).collapsed);
+            current = fresh; current.isNew = false;
+            (current.document?.templates || []).forEach((t, i) => { ui(t).collapsed = !!collapsed[i]; });
+            renderList(); renderEditor(); drawPreview();
+            showStatus(`Template ${slug} was updated by ${by}. Reloaded.`, 'ok');
+          } catch (e) {}
+        }
+      } else {
+        renderList();
+      }
+      return;
+    }
+  };
+}
+
+function sendEditingPing(field) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (!current?.slug) return;
+  clearTimeout(editingSendTimer);
+  editingSendTimer = setTimeout(() => {
+    try {
+      ws.send(JSON.stringify({ type: 'editing', slug: current.slug, field: field || '' }));
+    } catch {}
+  }, 400);
+}
+
+function bind() {
+  document.addEventListener('input', (e) => {
+    if (!current) return;
+    const t = e.target;
+    if (!(t instanceof HTMLElement)) return;
+    if (t.closest('#editor')) {
+      const field = t.dataset?.k || t.id || 'field';
+      sendEditingPing(field);
+    }
+  });
+  $('setupBtn').onclick = async () => { try { await api('/api/setup', {method:'POST', body:{username:$('setupUser').value, password:$('setupPass').value}}); showStatus('Admin created','ok'); await loadMe(); } catch(e){ showStatus(e.message,'error'); } };
+  $('loginBtn').onclick = async () => { try { await api('/api/login', {method:'POST', body:{username:$('loginUser').value, password:$('loginPass').value}}); showStatus('Logged in','ok'); await loadMe(); } catch(e){ showStatus(e.message,'error'); } };
+  $('logoutBtn').onclick = async () => { try { await api('/api/logout', {method:'POST'}); showStatus('Logged out','ok'); await loadMe(); } catch(e){ showStatus(e.message,'error'); } };
+  $('refreshBtn').onclick = async () => { try { await refreshTemplates(); if (me?.is_admin) await refreshUsers(); showStatus('Refreshed','ok'); } catch(e){ showStatus(e.message,'error'); } };
+  $('newTemplateBtn').onclick = () => { current = newTemplateMeta(); dirty=false; canvasBg=null; renderList(); renderEditor(); drawPreview(); };
+  $('saveBtn').onclick = saveCurrent;
+  $('deleteBtn').onclick = deleteCurrent;
+  $('addWhitelistBtn').onclick = () => { if (!current) return; ensureDocument().whitelist.push({name:'',url:''}); dirty=true; renderWhitelist(); };
+  $('addTemplateBtn').onclick = () => { if (!current) return; ensureDocument().templates.unshift({name:'',sources:[],x:0,y:0,frameWidth:null,frameHeight:null,frameCount:1,secondsPerFrame:null,startTimestamp:0,looping:null,priority:null,blinkingPeriodMillis:null}); dirty=true; renderTemplateEntries(); drawPreview(); };
+  $('collapseAllTemplatesBtn').onclick = () => {
+    if (!current) return;
+    const doc = ensureDocument();
+    doc.templates.forEach(t => { ui(t).collapsed = true; });
+    renderTemplateEntries();
+  };
+  $('slug').oninput = (e) => { if (current?.isNew) { current.slug = e.target.value; $('publicUrl').value = current.slug ? (location.origin + '/t/' + encodeURIComponent(current.slug.trim()) + '.json') : ''; dirty=true; renderList(); } };
+  $('title').oninput = (e) => { if (!current) return; current.title = e.target.value; dirty=true; renderList(); };
+  $('faction').oninput = (e) => { if (!current) return; ensureDocument().faction = e.target.value; dirty=true; };
+  $('contact').oninput = (e) => { if (!current) return; ensureDocument().contact = e.target.value; dirty=true; };
+  $('canvasPageUrl').oninput = (e) => { if (!current) return; current.canvas_page_url = e.target.value.trim() || null; dirty=true; const inferred = inferCanvasImageUrl(current.canvas_page_url, $('canvasImageUrl').value); if (inferred && !$('canvasImageUrl').value.trim()) $('canvasImageUrl').placeholder = inferred; };
+  $('canvasImageUrl').oninput = (e) => { if (!current) return; current.canvas_image_url = e.target.value.trim() || null; dirty=true; };
+  $('loadCanvasBtn').onclick = async () => {
+    if (!current) return;
+    const page = $('canvasPageUrl').value.trim();
+    let img = $('canvasImageUrl').value.trim();
+    if (!img) img = inferCanvasImageUrl(page, '');
+    if (!img) return showStatus('Enter a canvas image URL (or a Ludwig /place page URL).', 'error');
+    $('canvasImageUrl').value = img;
+    current.canvas_page_url = page || null;
+    current.canvas_image_url = img;
+    dirty = true;
+    await loadCanvasBackground(img);
+  };
+  $('refreshCanvasBtn').onclick = async () => {
+    const page = $('canvasPageUrl').value.trim();
+    let img = $('canvasImageUrl').value.trim() || inferCanvasImageUrl(page, '') || (canvasBg && canvasBg.url) || '';
+    if (!img) return showStatus('No canvas image to refresh.', 'error');
+    $('canvasImageUrl').value = img;
+    await loadCanvasBackground(img, { refresh: true, keepView: true });
+  };
+  $('clearCanvasBtn').onclick = () => { canvasBg = null; if (current) { current.canvas_page_url = null; current.canvas_image_url = null; $('canvasPageUrl').value=''; $('canvasImageUrl').value=''; dirty=true; } drawPreview(); showStatus('Canvas background cleared', 'ok'); };
+  $('metricsBtn').onclick = () => showMetrics();
+  $('closeMetricsBtn').onclick = () => closeMetrics();
+  $('lockTemplateMove').onchange = (e) => { lockTemplateMove = !!e.target.checked; };
+  $('changePwBtn').onclick = async () => {
+    try {
+      if (!me?.authenticated) return;
+      // need own user id - fetch from users list if admin, else use /api/me only doesn't return id; get via /api/users self not available. Easier: add /api/me/id by looking up.
+      const my = await api('/api/me/details');
+      await api('/api/users/' + encodeURIComponent(my.id) + '/password', {method:'POST', body:{password:$('newPassword').value}});
+      $('newPassword').value=''; showStatus('Password changed','ok');
+    } catch(e) { showStatus(e.message,'error'); }
+  };
+  $('createUserBtn').onclick = async () => {
+    try {
+      await api('/api/users', {method:'POST', body:{username:$('newUserName').value, password:$('newUserPass').value, is_admin:$('newUserAdmin').checked}});
+      $('newUserName').value=''; $('newUserPass').value=''; $('newUserAdmin').checked=false;
+      showStatus('User created','ok'); await refreshUsers();
+    } catch(e) { showStatus(e.message,'error'); }
+  };
+}
+
+// Canvas preview
+const canvas = $('preview');
+const wrap = $('canvasWrap');
+const ctx = canvas.getContext('2d');
+let view = { x: 0, y: 0, zoom: 8 }; // world pixel at center
+let dragging = false; let dragStart = null;
+let imageCache = new Map(); // url -> {img, ok}
+let canvasBg = null; // {img,url,w,h}
+const uiState = new WeakMap();
+function ui(t){ if(!uiState.has(t)) uiState.set(t,{collapsed:true}); return uiState.get(t); }
+let dragTemplateIndex = null;
+let lockTemplateMove = false;
+let activeCanvasTemplateIndex = null;
+
+async function loadCanvasBackground(url, opts={}) {
+  url = (url||'').trim();
+  if (!url) { canvasBg = null; drawPreview(); return; }
+  try {
+    showStatus(opts.refresh ? 'Refreshing canvas background...' : 'Loading canvas background...', '');
+    const proxied = '/api/proxy-image?url=' + encodeURIComponent(url) + (opts.refresh ? '&_ts=' + Date.now() : '');
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error('Failed to load canvas image'));
+      img.src = proxied;
+    });
+    const keepView = !!opts.keepView && !!canvasBg;
+    canvasBg = { img, url, w: img.naturalWidth, h: img.naturalHeight };
+    if (!keepView) {
+      // Center view on canvas center on first load
+      view.x = img.naturalWidth / 2;
+      view.y = img.naturalHeight / 2;
+      view.zoom = Math.max(0.1, Math.min(40, (wrap.getBoundingClientRect().width * 0.8) / Math.max(1, img.naturalWidth)));
+    }
+    drawPreview();
+    showStatus((opts.refresh ? 'Canvas refreshed' : 'Canvas loaded') + ' (' + img.naturalWidth + 'x' + img.naturalHeight + ')', 'ok');
+  } catch (e) {
+    showStatus(e.message || String(e), 'error');
+  }
+}
+
+function resizeCanvas() {
+  const r = wrap.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(100, Math.floor(r.width * dpr));
+  canvas.height = Math.max(100, Math.floor(r.height * dpr));
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  drawPreview();
+}
+window.addEventListener('resize', resizeCanvas);
+
+function worldToScreen(wx, wy) {
+  const r = wrap.getBoundingClientRect();
+  return { x: r.width/2 + (wx - view.x) * view.zoom, y: r.height/2 + (wy - view.y) * view.zoom };
+}
+function screenToWorld(sx, sy) {
+  const r = wrap.getBoundingClientRect();
+  return { x: view.x + (sx - r.width/2) / view.zoom, y: view.y + (sy - r.height/2) / view.zoom };
+}
+
+function getTemplateBounds(t) {
+  const x = Number(t.x) || 0;
+  const y = Number(t.y) || 0;
+  let fw = t.frameWidth ? Number(t.frameWidth) : null;
+  let fh = t.frameHeight ? Number(t.frameHeight) : null;
+  if (!fw || !fh) {
+    const src = (t.sources || []).find(s => s && s.trim());
+    const entry = src ? getImage(src) : null;
+    if (entry && entry.ok) {
+      fw = fw || entry.img.naturalWidth;
+      fh = fh || entry.img.naturalHeight;
+    }
+  }
+  return { x, y, w: fw || 0, h: fh || 0 };
+}
+
+function hitTestTemplate(worldX, worldY) {
+  const doc = current ? ensureDocument() : null;
+  const arr = doc?.templates || [];
+  // Highest priority is first in list.
+  for (let i = 0; i < arr.length; i++) {
+    const b = getTemplateBounds(arr[i]);
+    if (b.w <= 0 || b.h <= 0) continue;
+    if (worldX >= b.x && worldX < b.x + b.w && worldY >= b.y && worldY < b.y + b.h) {
+      return { index: i, template: arr[i], bounds: b };
+    }
+  }
+  return null;
+}
+
+function getImage(url) {
+  url = (url||'').trim();
+  if (!url) return null;
+  const abs = new URL(url, location.origin).href;
+  if (imageCache.has(abs)) return imageCache.get(abs);
+  const entry = { img: new Image(), ok:false, loading:true };
+  entry.img.onload = () => { entry.ok=true; entry.loading=false; drawPreview(); };
+  entry.img.onerror = () => { entry.ok=false; entry.loading=false; drawPreview(); };
+  entry.img.src = abs;
+  imageCache.set(abs, entry);
+  return entry;
+}
+
+function drawPreview() {
+  const r = wrap.getBoundingClientRect();
+  const w = r.width, h = r.height;
+  ctx.save();
+  ctx.setTransform(window.devicePixelRatio||1,0,0,window.devicePixelRatio||1,0,0);
+  ctx.clearRect(0,0,w,h);
+
+  // origin crosshair
+  const o = worldToScreen(0,0);
+  ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(o.x, 0); ctx.lineTo(o.x, h); ctx.moveTo(0, o.y); ctx.lineTo(w, o.y); ctx.stroke();
+
+  // grid at 1px world when zoomed in
+  if (view.zoom >= 8) {
+    const topLeft = screenToWorld(0,0);
+    const botRight = screenToWorld(w,h);
+    const startX = Math.floor(topLeft.x);
+    const endX = Math.ceil(botRight.x);
+    const startY = Math.floor(topLeft.y);
+    const endY = Math.ceil(botRight.y);
+    const maxLines = 400;
+    if ((endX-startX) <= maxLines && (endY-startY) <= maxLines) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      ctx.beginPath();
+      for (let x=startX; x<=endX; x++) { const p = worldToScreen(x,0); ctx.moveTo(p.x+0.5, 0); ctx.lineTo(p.x+0.5, h); }
+      for (let y=startY; y<=endY; y++) { const p = worldToScreen(0,y); ctx.moveTo(0, p.y+0.5); ctx.lineTo(w, p.y+0.5); }
+      ctx.stroke();
+    }
+  }
+
+  // canvas background image
+  if (canvasBg && canvasBg.ok !== false) {
+    const pos = worldToScreen(0, 0);
+    const dw = canvasBg.w * view.zoom;
+    const dh = canvasBg.h * view.zoom;
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(pos.x, pos.y, dw, dh);
+    ctx.drawImage(canvasBg.img, 0, 0, canvasBg.w, canvasBg.h, pos.x, pos.y, dw, dh);
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(pos.x+0.5, pos.y+0.5, dw, dh);
+  }
+
+  const doc = current ? ensureDocument() : null;
+  const templatesArr = doc?.templates || [];
+  let info = `x=${view.x.toFixed(2)} y=${view.y.toFixed(2)} zoom=${view.zoom.toFixed(2)}px`;
+  if (canvasBg) info += ` | canvas ${canvasBg.w}x${canvasBg.h}`;
+  // Draw lower-priority (later in list) first, higher-priority (earlier in list) last so top of list appears on top.
+  for (let idx = templatesArr.length - 1; idx >= 0; idx--) {
+    const t = templatesArr[idx];
+    const src = (t.sources || []).find(s => s && s.trim());
+    if (!src) return;
+    const entry = getImage(src);
+    if (!entry || !entry.ok) return;
+    const img = entry.img;
+    const x = Number(t.x)||0;
+    const y = Number(t.y)||0;
+    const fw = t.frameWidth ? Number(t.frameWidth) : img.naturalWidth;
+    const fh = t.frameHeight ? Number(t.frameHeight) : img.naturalHeight;
+    const pos = worldToScreen(x, y);
+    const dw = fw * view.zoom;
+    const dh = fh * view.zoom;
+    ctx.imageSmoothingEnabled = false;
+    ctx.globalAlpha = 0.9;
+    ctx.drawImage(img, 0, 0, fw, fh, pos.x, pos.y, dw, dh);
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = idx === 0 ? 'rgba(125,211,167,0.9)' : 'rgba(242,193,78,0.9)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(pos.x+0.5, pos.y+0.5, dw, dh);
+    ctx.fillStyle = 'rgba(0,0,0,0.7)';
+    const label = `${t.name || 'Template '+(idx+1)} (${x},${y})`;
+    ctx.font = '12px sans-serif';
+    const tw = ctx.measureText(label).width;
+    ctx.fillRect(pos.x, pos.y - 18, tw + 8, 18);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(label, pos.x + 4, pos.y - 5);
+  }
+  ctx.restore();
+  $('previewInfo').textContent = info + (templatesArr.length ? ` | ${templatesArr.length} template(s)` : '');
+}
+
+let dragMode = null; // { kind:'pan', ... } | { kind:'template', index, template, offsetX, offsetY }
+
+function setActiveCanvasTemplate(index) {
+  activeCanvasTemplateIndex = (index === null || index === undefined) ? null : index;
+  document.querySelectorAll('.template-card[data-index]').forEach((card) => {
+    const i = Number(card.dataset.index);
+    const active = activeCanvasTemplateIndex !== null && i === activeCanvasTemplateIndex;
+    card.style.outline = active ? '2px solid #7dd3a7' : '';
+    card.style.boxShadow = active ? '0 0 0 2px rgba(125,211,167,0.15)' : '';
+  });
+}
+
+canvas.addEventListener('mousedown', (e) => {
+  if (e.button !== 0 && e.button !== 1) return;
+  e.preventDefault();
+  const rect = wrap.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+  const world = screenToWorld(sx, sy);
+  const isMiddle = e.button === 1;
+  const canMoveTemplate = !isMiddle && !lockTemplateMove;
+  const hit = canMoveTemplate ? hitTestTemplate(world.x, world.y) : null;
+  if (hit) {
+    dragMode = { kind:'template', index: hit.index, template: hit.template, offsetX: world.x - hit.bounds.x, offsetY: world.y - hit.bounds.y };
+    setActiveCanvasTemplate(hit.index);
+    canvas.classList.add('dragging');
+  } else {
+    dragMode = { kind:'pan', x:e.clientX, y:e.clientY, vx:view.x, vy:view.y };
+    if (!isMiddle) setActiveCanvasTemplate(null);
+    canvas.classList.add('dragging');
+  }
+});
+window.addEventListener('mousemove', (e) => {
+  if (!dragMode) {
+    // hover cursor
+    const rect = wrap.getBoundingClientRect();
+    const world = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+    const hit = lockTemplateMove ? null : hitTestTemplate(world.x, world.y);
+    canvas.style.cursor = hit ? 'move' : 'grab';
+    return;
+  }
+  if (dragMode.kind === 'pan') {
+    const dx = e.clientX - dragMode.x;
+    const dy = e.clientY - dragMode.y;
+    view.x = dragMode.vx - dx / view.zoom;
+    view.y = dragMode.vy - dy / view.zoom;
+    drawPreview();
+    return;
+  }
+  if (dragMode.kind === 'template') {
+    const rect = wrap.getBoundingClientRect();
+    const world = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+    const nx = Math.round(world.x - dragMode.offsetX);
+    const ny = Math.round(world.y - dragMode.offsetY);
+    dragMode.template.x = nx;
+    dragMode.template.y = ny;
+    dirty = true;
+    // update inputs without re-rendering whole list
+    const card = document.querySelector(`.template-card[data-index="${dragMode.index}"]`);
+    if (card) {
+      const xInp = card.querySelector('[data-k="x"]');
+      const yInp = card.querySelector('[data-k="y"]');
+      if (xInp && document.activeElement !== xInp) xInp.value = String(nx);
+      if (yInp && document.activeElement !== yInp) yInp.value = String(ny);
+    }
+    setActiveCanvasTemplate(dragMode.index);
+    drawPreview();
+  }
+});
+window.addEventListener('mouseup', () => { dragMode=null; canvas.classList.remove('dragging'); });
+canvas.addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const rect = wrap.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+  const before = screenToWorld(sx, sy);
+  const factor = Math.exp(-e.deltaY * 0.0015);
+  view.zoom = Math.min(100, Math.max(0.1, view.zoom * factor));
+  const after = screenToWorld(sx, sy);
+  view.x += before.x - after.x;
+  view.y += before.y - after.y;
+  drawPreview();
+}, { passive:false });
+
+bind();
+resizeCanvas();
+loadMe().catch(e => showStatus(e.message, 'error'));
+</script>
+</body>
+</html>
