@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use password_hash::SaltString;
 use rand::rngs::OsRng;
-use tokio::sync::{broadcast, RwLock};
+use tokio::sync::{broadcast, Mutex, RwLock};
 use uuid::Uuid;
 
 use crate::models::{Metrics, MetricEvent, SessionsFile, TemplateDocument, TemplateMeta, UsersFile};
@@ -17,6 +17,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub inner: Arc<RwLock<Inner>>,
     pub ws_tx: broadcast::Sender<String>,
+    pub template_lock: Arc<Mutex<()>>,
 }
 
 #[derive(Default)]
@@ -38,6 +39,7 @@ impl AppState {
             data_dir,
             inner: Arc::new(RwLock::new(Inner { users, sessions, metrics })),
             ws_tx,
+            template_lock: Arc::new(Mutex::new(())),
         })
     }
 

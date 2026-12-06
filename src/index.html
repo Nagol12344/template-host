@@ -122,10 +122,11 @@
     <div class="pane pad">
       <div class="topbar">
         <h2 id="editorTitle">Template editor</h2>
-        <div class="row" style="max-width:340px">
+        <div class="row" style="max-width:420px">
           <button id="metricsBtn" class="small shrink">Metrics</button>
-          <button id="saveBtn" class="primary">Save</button>
-          <button id="deleteBtn" class="danger">Delete</button>
+          <button id="saveBtn" class="small">Save draft</button>
+          <button id="publishBtn" class="primary small">Publish</button>
+          <button id="deleteBtn" class="danger small">Delete</button>
         </div>
       </div>
       <div id="metricsPanel" class="hidden stack">
@@ -164,9 +165,11 @@
         <div class="card stack">
           <div class="kv"><label>Slug</label><input id="slug" placeholder="my-template" /></div>
           <div class="kv"><label>Title</label><input id="title" placeholder="Display title" /></div>
-          <div class="kv"><label>Public JSON</label><input id="publicUrl" readonly /></div>
+          <div class="kv"><label>Published JSON</label><input id="publicUrl" readonly /></div>
+          <div class="kv"><label>Draft JSON</label><input id="draftUrl" readonly /></div>
           <div class="kv"><label>Faction</label><input id="faction" placeholder="Faction name" /></div>
           <div class="kv"><label>Contact</label><input id="contact" placeholder="Contact" /></div>
+          <div class="muted" id="publishState"></div>
         </div>
 
         <div class="card stack">
@@ -282,7 +285,7 @@ function emptyDocument() {
 }
 
 function newTemplateMeta() {
-  return { slug:'', title:'', document: emptyDocument(), owned_images:[], isNew:true };
+  return { slug:'', title:'', document: emptyDocument(), draft_document: emptyDocument(), published_at: null, owned_images:[], isNew:true };
 }
 
 async function openTemplate(slug) {
@@ -298,10 +301,11 @@ async function openTemplate(slug) {
 }
 
 function ensureDocument() {
-  if (!current.document) current.document = emptyDocument();
-  if (!Array.isArray(current.document.whitelist)) current.document.whitelist = [];
-  if (!Array.isArray(current.document.templates)) current.document.templates = [];
-  return current.document;
+  if (!current.draft_document) current.draft_document = current.document ? structuredClone(current.document) : emptyDocument();
+  if (!current.document) current.document = structuredClone(current.draft_document);
+  if (!Array.isArray(current.draft_document.whitelist)) current.draft_document.whitelist = [];
+  if (!Array.isArray(current.draft_document.templates)) current.draft_document.templates = [];
+  return current.draft_document;
 }
 
 function renderEditor() {
@@ -317,6 +321,8 @@ function renderEditor() {
   $('slug').value = current.slug || '';
   $('title').value = current.title || '';
   $('publicUrl').value = current.slug ? (location.origin + '/t/' + encodeURIComponent(current.slug) + '.json') : '';
+  $('draftUrl').value = current.slug ? (location.origin + '/t/' + encodeURIComponent(current.slug) + '.draft.json') : '';
+  $('publishState').textContent = current.published_at ? ('Published: ' + fmtTs(current.published_at)) : (current.isNew ? '' : 'Not published yet');
   $('faction').value = doc.faction || '';
   $('contact').value = doc.contact || '';
   $('canvasPageUrl').value = current.canvas_page_url || '';
@@ -386,9 +392,9 @@ function renderTemplateEntries() {
       </div>`;
     card.querySelector('[data-k="looping"]').value = (t.looping===true?'true':t.looping===false?'false':'null');
     card.querySelector('[data-act="toggle"]').onclick = () => { state.collapsed = !state.collapsed; renderTemplateEntries(); };
-    card.querySelector('[data-act="del"]').onclick = () => { doc.templates.splice(i,1); dirty=true; renderTemplateEntries(); drawPreview(); };
-    card.querySelector('[data-act="up"]').onclick = () => { if (i===0) return; [doc.templates[i-1],doc.templates[i]]=[doc.templates[i],doc.templates[i-1]]; dirty=true; renderTemplateEntries(); drawPreview(); };
-    card.querySelector('[data-act="down"]').onclick = () => { if (i>=doc.templates.length-1) return; [doc.templates[i+1],doc.templates[i]]=[doc.templates[i],doc.templates[i+1]]; dirty=true; renderTemplateEntries(); drawPreview(); };
+    card.querySelector('[data-act="del"]').onclick = () => { doc.templates.splice(i,1); dirty=true; renderTemplateEntries(); drawPreview(); sendDraftUpdate(); };
+    card.querySelector('[data-act="up"]').onclick = () => { if (i===0) return; [doc.templates[i-1],doc.templates[i]]=[doc.templates[i],doc.templates[i-1]]; dirty=true; renderTemplateEntries(); drawPreview(); sendDraftUpdate(); };
+    card.querySelector('[data-act="down"]').onclick = () => { if (i>=doc.templates.length-1) return; [doc.templates[i+1],doc.templates[i]]=[doc.templates[i],doc.templates[i+1]]; dirty=true; renderTemplateEntries(); drawPreview(); sendDraftUpdate(); };
     card.querySelector('[data-act="addsrc"]').onclick = () => { t.sources.push(''); dirty=true; renderTemplateEntries(); };
     card.querySelector('[data-act="upload"]').onclick = async () => {
       const file = card.querySelector('[data-upload]').files[0];
@@ -421,7 +427,7 @@ function renderTemplateEntries() {
       const inp = document.createElement('input'); inp.value = s; inp.placeholder='https://... or /i/...';
       inp.oninput = (e) => { t.sources[si] = e.target.value; dirty=true; drawPreview(); };
       const rm = document.createElement('button'); rm.className='small danger shrink'; rm.textContent='X';
-      rm.onclick = () => { t.sources.splice(si,1); dirty=true; renderTemplateEntries(); drawPreview(); };
+      rm.onclick = () => { t.sources.splice(si,1); dirty=true; renderTemplateEntries(); drawPreview(); sendDraftUpdate(); };
       row.append(inp, rm); srcBox.appendChild(row);
     });
     if (!t.sources.length) srcBox.innerHTML = '<div class="muted">No sources. Upload an image or add a URL.</div>';
@@ -462,6 +468,22 @@ function renderTemplateEntries() {
   setActiveCanvasTemplate(activeCanvasTemplateIndex);
 }
 
+async function publishCurrent() {
+  if (!current) return;
+  if (current.isNew) return showStatus('Save draft first', 'error');
+  try {
+    if (dirty) await saveCurrent();
+    if (dirty) return; // save failed
+    const saved = await api('/api/templates/' + encodeURIComponent(current.slug) + '/publish', { method:'POST', body:{} });
+    const collapsed = (ensureDocument().templates || []).map(t => !!ui(t).collapsed);
+    current = saved; current.isNew = false; dirty = false;
+    (ensureDocument().templates || []).forEach((t, i) => { ui(t).collapsed = !!collapsed[i]; });
+    showStatus('Published', 'ok');
+    await refreshTemplates();
+    renderList(); renderEditor(); drawPreview();
+  } catch(e) { showStatus(e.message, 'error'); }
+}
+
 async function saveCurrent() {
   if (!current) return;
   const doc = ensureDocument();
@@ -483,7 +505,7 @@ async function saveCurrent() {
     }
     current = saved; current.isNew = false; dirty = false;
     (current.document?.templates || []).forEach((t, i) => { ui(t).collapsed = !!collapsed[i]; });
-    showStatus('Saved', 'ok');
+    showStatus('Draft saved', 'ok');
     await refreshTemplates();
     renderList(); renderEditor(); drawPreview();
   } catch(e) { showStatus(e.message, 'error'); }
@@ -620,6 +642,8 @@ let wsReconnectTimer = null;
 let wsHelloUser = null;
 const wsPeers = new Map(); // username -> lastSeen
 let editingSendTimer = null;
+let draftSendTimer = null;
+let applyingRemoteDraft = false;
 
 function wsSetStatus(text, ok) {
   const el = $('wsStatus');
@@ -700,32 +724,63 @@ function connectWs() {
       wsLog(`${by} is editing${slug}${field}`);
       return;
     }
-    if (type === 'template_saved' || type === 'template_created' || type === 'template_deleted') {
+    if (type === 'draft_update' || type === 'draft_saved') {
       const by = msg.by || 'someone';
       const slug = msg.slug || '';
-      const verb = type === 'template_saved' ? 'saved' : type === 'template_created' ? 'created' : 'deleted';
-      if (by !== wsHelloUser) wsLog(`${by} ${verb} template ${slug}`);
-      // refresh list
+      if (by !== wsHelloUser) wsLog(`${by} updated draft ${slug}`);
+      if (current && current.slug === slug && by !== wsHelloUser && msg.draft_document) {
+        const collapsed = (ensureDocument().templates || []).map(t => !!ui(t).collapsed);
+        const active = document.activeElement;
+        const isTyping = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT') && active.closest('#editor');
+        applyingRemoteDraft = true;
+        try {
+          current.title = msg.title ?? current.title;
+          current.draft_document = msg.draft_document;
+          if (msg.canvas_page_url !== undefined) current.canvas_page_url = msg.canvas_page_url;
+          if (msg.canvas_image_url !== undefined) current.canvas_image_url = msg.canvas_image_url;
+          dirty = false;
+          (ensureDocument().templates || []).forEach((t, i) => { ui(t).collapsed = !!collapsed[i]; });
+          if (!isTyping) {
+            renderEditor();
+            drawPreview();
+          } else {
+            // Keep focus while typing; just refresh preview/title.
+            $('editorTitle').textContent = current.isNew ? 'New template' : `Editing: ${current.slug}`;
+            $('publicUrl').value = current.slug ? (location.origin + '/t/' + encodeURIComponent(current.slug) + '.json') : '';
+            $('draftUrl').value = current.slug ? (location.origin + '/t/' + encodeURIComponent(current.slug) + '.draft.json') : '';
+            drawPreview();
+          }
+        } finally {
+          applyingRemoteDraft = false;
+        }
+      } else if (by !== wsHelloUser) {
+        try { await refreshTemplates(); } catch {}
+      }
+      return;
+    }
+
+    if (type === 'template_published' || type === 'template_created' || type === 'template_deleted') {
+      const by = msg.by || 'someone';
+      const slug = msg.slug || '';
+      const verb = type === 'template_published' ? 'published' : type === 'template_created' ? 'created' : 'deleted';
+      if (by !== wsHelloUser) wsLog(`${by} ${verb} ${slug}`);
       try { await refreshTemplates(); } catch {}
       if (type === 'template_deleted' && current && current.slug === slug && by !== wsHelloUser) {
         current = null;
         renderList();
         renderEditor();
         showStatus(`Template ${slug} was deleted by ${by}`, 'error');
-      } else if (type === 'template_saved' && current && current.slug === slug && by !== wsHelloUser) {
-        // If we have local unsaved changes, don't clobber; just warn.
-        if (dirty) {
-          showStatus(`Template ${slug} was saved by ${by}. You have unsaved local changes.`, 'error');
-        } else {
-          try {
-            const fresh = await api('/api/templates/' + encodeURIComponent(slug));
-            const collapsed = (current.document?.templates || []).map(t => !!ui(t).collapsed);
-            current = fresh; current.isNew = false;
-            (current.document?.templates || []).forEach((t, i) => { ui(t).collapsed = !!collapsed[i]; });
-            renderList(); renderEditor(); drawPreview();
-            showStatus(`Template ${slug} was updated by ${by}. Reloaded.`, 'ok');
-          } catch (e) {}
-        }
+      } else if (type === 'template_published' && current && current.slug === slug && by !== wsHelloUser) {
+        try {
+          const fresh = await api('/api/templates/' + encodeURIComponent(slug));
+          const collapsed = (ensureDocument().templates || []).map(t => !!ui(t).collapsed);
+          const wasDirty = dirty;
+          current = fresh; current.isNew = false;
+          if (!wasDirty) dirty = false;
+          (ensureDocument().templates || []).forEach((t, i) => { ui(t).collapsed = !!collapsed[i]; });
+          renderList(); renderEditor(); drawPreview();
+          showStatus(`Template ${slug} was published by ${by}.`, 'ok');
+        } catch (e) {}
       } else {
         renderList();
       }
@@ -745,6 +800,28 @@ function sendEditingPing(field) {
   }, 400);
 }
 
+function sendDraftUpdate() {
+  if (applyingRemoteDraft) return;
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (!current?.slug || current.isNew) return;
+  clearTimeout(draftSendTimer);
+  draftSendTimer = setTimeout(() => {
+    try {
+      const doc = ensureDocument();
+      ws.send(JSON.stringify({
+        type: 'draft_update',
+        slug: current.slug,
+        title: $('title')?.value ?? current.title ?? '',
+        document: doc,
+        canvas_page_url: $('canvasPageUrl')?.value?.trim() || null,
+        canvas_image_url: $('canvasImageUrl')?.value?.trim() || null,
+      }));
+      dirty = false;
+      showStatus('Draft synced', 'ok');
+    } catch (e) {}
+  }, 500);
+}
+
 function bind() {
   document.addEventListener('input', (e) => {
     if (!current) return;
@@ -753,6 +830,7 @@ function bind() {
     if (t.closest('#editor')) {
       const field = t.dataset?.k || t.id || 'field';
       sendEditingPing(field);
+      sendDraftUpdate();
     }
   });
   $('setupBtn').onclick = async () => { try { await api('/api/setup', {method:'POST', body:{username:$('setupUser').value, password:$('setupPass').value}}); showStatus('Admin created','ok'); await loadMe(); } catch(e){ showStatus(e.message,'error'); } };
@@ -761,9 +839,10 @@ function bind() {
   $('refreshBtn').onclick = async () => { try { await refreshTemplates(); if (me?.is_admin) await refreshUsers(); showStatus('Refreshed','ok'); } catch(e){ showStatus(e.message,'error'); } };
   $('newTemplateBtn').onclick = () => { current = newTemplateMeta(); dirty=false; canvasBg=null; renderList(); renderEditor(); drawPreview(); };
   $('saveBtn').onclick = saveCurrent;
+  $('publishBtn').onclick = publishCurrent;
   $('deleteBtn').onclick = deleteCurrent;
-  $('addWhitelistBtn').onclick = () => { if (!current) return; ensureDocument().whitelist.push({name:'',url:''}); dirty=true; renderWhitelist(); };
-  $('addTemplateBtn').onclick = () => { if (!current) return; ensureDocument().templates.unshift({name:'',sources:[],x:0,y:0,frameWidth:null,frameHeight:null,frameCount:1,secondsPerFrame:null,startTimestamp:0,looping:null,priority:null,blinkingPeriodMillis:null}); dirty=true; renderTemplateEntries(); drawPreview(); };
+  $('addWhitelistBtn').onclick = () => { if (!current) return; ensureDocument().whitelist.push({name:'',url:''}); dirty=true; renderWhitelist(); sendDraftUpdate(); };
+  $('addTemplateBtn').onclick = () => { if (!current) return; ensureDocument().templates.unshift({name:'',sources:[],x:0,y:0,frameWidth:null,frameHeight:null,frameCount:1,secondsPerFrame:null,startTimestamp:0,looping:null,priority:null,blinkingPeriodMillis:null}); dirty=true; renderTemplateEntries(); drawPreview(); sendDraftUpdate(); sendDraftUpdate(); };
   $('collapseAllTemplatesBtn').onclick = () => {
     if (!current) return;
     const doc = ensureDocument();

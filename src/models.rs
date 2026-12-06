@@ -84,7 +84,13 @@ pub struct TemplateMeta {
     pub title: String,
     pub created_at: u64,
     pub updated_at: u64,
+    /// Published document served at /t/<slug>.json
     pub document: TemplateDocument,
+    /// Draft/queued document edited collaboratively; served at /t/<slug>.draft.json
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_document: Option<TemplateDocument>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<u64>,
     #[serde(default)]
     pub owned_images: Vec<String>, // filenames under data/images
     #[serde(default, skip_serializing_if = "Option::is_none")]

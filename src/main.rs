@@ -42,6 +42,7 @@ async fn main() {
         .route("/api/users/:id", axum::routing::delete(delete_user))
         .route("/api/templates", get(list_templates).post(create_template))
         .route("/api/templates/:slug", get(get_template).put(put_template).delete(delete_template))
+        .route("/api/templates/:slug/publish", post(publish_template))
         .route("/api/templates/:slug/images", post(upload_image))
         .route("/api/proxy-image", get(proxy_image))
         .route("/api/metrics", get(get_metrics))
@@ -276,12 +277,15 @@ async fn create_template(State(state): State<AppState>, headers: HeaderMap, Json
     if title.is_empty() { return json_error(StatusCode::BAD_REQUEST, "title is required"); }
     let path = state.template_path(&slug);
     if path.exists() { return json_error(StatusCode::CONFLICT, "template slug already exists"); }
+    let doc = normalize_document(payload.document);
     let meta = TemplateMeta {
         slug: slug.clone(),
         title,
         created_at: now_secs(),
         updated_at: now_secs(),
-        document: normalize_document(payload.document),
+        document: doc.clone(),
+        draft_document: Some(doc),
+        published_at: Some(now_secs()),
         owned_images: vec![],
         canvas_page_url: payload.canvas_page_url.filter(|s| !s.trim().is_empty()),
         canvas_image_url: payload.canvas_image_url.filter(|s| !s.trim().is_empty()),
@@ -318,9 +322,22 @@ async fn get_template(State(state): State<AppState>, headers: HeaderMap, Path(sl
     }
 }
 
+fn collect_referenced_owned(document: &crate::models::TemplateDocument, owned: &[String]) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    for t in &document.templates {
+        for src in &t.sources {
+            if let Some(name) = src.rsplit('/').next() {
+                if owned.iter().any(|o| o == name) { out.insert(name.to_string()); }
+            }
+        }
+    }
+    out
+}
+
 async fn put_template(State(state): State<AppState>, headers: HeaderMap, Path(slug): Path<String>, Json(payload): Json<TemplateUpdatePayload>) -> Response {
     let user = match require_user(&state, &headers).await { Ok(u) => u, Err(e) => return e };
     let slug = match sanitize_slug(&slug) { Some(s) => s, None => return json_error(StatusCode::BAD_REQUEST, "invalid slug") };
+    let _guard = state.template_lock.lock().await;
     let mut meta = match load_template_meta(&state.data_dir, &slug) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return json_error(StatusCode::NOT_FOUND, "template not found"),
@@ -328,41 +345,70 @@ async fn put_template(State(state): State<AppState>, headers: HeaderMap, Path(sl
     };
     let title = payload.title.trim().to_string();
     if title.is_empty() { return json_error(StatusCode::BAD_REQUEST, "title is required"); }
+
+    let old_owned = meta.owned_images.clone();
+    let old_draft = meta.draft_document.clone().unwrap_or_else(|| meta.document.clone());
+    let old_published = meta.document.clone();
+    let new_draft = normalize_document(payload.document);
+
+    let referenced_old_draft = collect_referenced_owned(&old_draft, &old_owned);
+    let referenced_new_draft = collect_referenced_owned(&new_draft, &old_owned);
+    let referenced_published = collect_referenced_owned(&old_published, &old_owned);
+
     meta.title = title;
-    meta.document = normalize_document(payload.document);
+    meta.draft_document = Some(new_draft);
     meta.canvas_page_url = payload.canvas_page_url.filter(|s| !s.trim().is_empty());
     meta.canvas_image_url = payload.canvas_image_url.filter(|s| !s.trim().is_empty());
     meta.updated_at = now_secs();
-    // reset "visits after update" counter
+
+    // Remove owned images only when they were referenced by the draft before but are no longer
+    // referenced by either draft or published now. This avoids deleting freshly uploaded images
+    // that haven't been saved into the draft yet.
+    meta.owned_images.retain(|name| {
+        referenced_new_draft.contains(name) || referenced_published.contains(name) || !referenced_old_draft.contains(name)
+    });
+    for name in &old_owned {
+        let remove = referenced_old_draft.contains(name)
+            && !referenced_new_draft.contains(name)
+            && !referenced_published.contains(name);
+        if remove {
+            let _ = fs::remove_file(state.image_path(name)).await;
+        }
+    }
+
+    if let Err(e) = save_template_meta(&state.data_dir, &meta) { return json_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("failed to save template: {e}")); }
+    broadcast_ws(&state, serde_json::json!({"type":"draft_saved","slug":meta.slug,"title":meta.title,"by":user.username,"at":now_secs()}));
+    ([(CACHE_CONTROL, "no-store")], Json(meta)).into_response()
+}
+
+async fn publish_template(State(state): State<AppState>, headers: HeaderMap, Path(slug): Path<String>) -> Response {
+    let user = match require_user(&state, &headers).await { Ok(u) => u, Err(e) => return e };
+    let slug = match sanitize_slug(&slug) { Some(s) => s, None => return json_error(StatusCode::BAD_REQUEST, "invalid slug") };
+    let _guard = state.template_lock.lock().await;
+    let mut meta = match load_template_meta(&state.data_dir, &slug) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return json_error(StatusCode::NOT_FOUND, "template not found"),
+        Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("failed to load template: {e}")),
+    };
+    let draft = meta.draft_document.clone().unwrap_or_else(|| meta.document.clone());
+    meta.document = draft;
+    meta.published_at = Some(now_secs());
+    meta.updated_at = now_secs();
+    // Reset visits-after-update counter on publish.
     {
         let mut inner = state.inner.write().await;
         inner.metrics.opens_since_update.insert(slug.clone(), 0);
     }
     let _ = state.save_metrics().await;
-    // remove owned images that are no longer referenced
-    let mut referenced: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for t in &meta.document.templates {
-        for src in &t.sources {
-            if let Some(name) = src.rsplit('/').next() {
-                if meta.owned_images.iter().any(|o| o == name) { referenced.insert(name.to_string()); }
-            }
-        }
-    }
-    let old_owned = meta.owned_images.clone();
-    meta.owned_images.retain(|name| referenced.contains(name));
-    for name in old_owned {
-        if !referenced.contains(&name) {
-            let _ = fs::remove_file(state.image_path(&name)).await;
-        }
-    }
     if let Err(e) = save_template_meta(&state.data_dir, &meta) { return json_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("failed to save template: {e}")); }
-    broadcast_ws(&state, serde_json::json!({"type":"template_saved","slug":meta.slug,"title":meta.title,"by":user.username,"at":now_secs()}));
+    broadcast_ws(&state, serde_json::json!({"type":"template_published","slug":meta.slug,"title":meta.title,"by":user.username,"at":now_secs()}));
     ([(CACHE_CONTROL, "no-store")], Json(meta)).into_response()
 }
 
 async fn delete_template(State(state): State<AppState>, headers: HeaderMap, Path(slug): Path<String>) -> Response {
     let user = match require_user(&state, &headers).await { Ok(u) => u, Err(e) => return e };
     let slug = match sanitize_slug(&slug) { Some(s) => s, None => return json_error(StatusCode::BAD_REQUEST, "invalid slug") };
+    let _guard = state.template_lock.lock().await;
     let meta = match load_template_meta(&state.data_dir, &slug) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return json_error(StatusCode::NOT_FOUND, "template not found"),
@@ -377,6 +423,7 @@ async fn delete_template(State(state): State<AppState>, headers: HeaderMap, Path
 async fn upload_image(State(state): State<AppState>, headers: HeaderMap, Path(slug): Path<String>, mut multipart: Multipart) -> Response {
     if let Err(e) = require_user(&state, &headers).await { return e; }
     let slug = match sanitize_slug(&slug) { Some(s) => s, None => return json_error(StatusCode::BAD_REQUEST, "invalid slug") };
+    let _guard = state.template_lock.lock().await;
     let mut meta = match load_template_meta(&state.data_dir, &slug) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return json_error(StatusCode::NOT_FOUND, "template not found"),
@@ -517,6 +564,57 @@ async fn ws_connection(mut socket: WebSocket, state: AppState, username: String)
                                     obj.insert("at".to_string(), serde_json::json!(now_secs()));
                                 }
                                 broadcast_ws(&state, v);
+                            } else if t == "draft_update" {
+                                // Collaborative draft save: persist draft and broadcast full state.
+                                let slug = v.get("slug").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                                let slug = match sanitize_slug(&slug) { Some(s) => s, None => continue };
+                                let title = v.get("title").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                                let doc_val = v.get("document").cloned();
+                                let Some(doc_val) = doc_val else { continue; };
+                                let Ok(doc) = serde_json::from_value::<crate::models::TemplateDocument>(doc_val) else { continue; };
+                                let doc = normalize_document(doc);
+                                let canvas_page_url = v.get("canvas_page_url").and_then(|x| x.as_str()).map(|s| s.to_string()).filter(|s| !s.trim().is_empty());
+                                let canvas_image_url = v.get("canvas_image_url").and_then(|x| x.as_str()).map(|s| s.to_string()).filter(|s| !s.trim().is_empty());
+
+                                let _guard = state.template_lock.lock().await;
+                                let mut meta = match load_template_meta(&state.data_dir, &slug) {
+                                    Ok(m) => m,
+                                    Err(_) => continue,
+                                };
+                                let old_owned = meta.owned_images.clone();
+                                let old_draft = meta.draft_document.clone().unwrap_or_else(|| meta.document.clone());
+                                let old_published = meta.document.clone();
+                                let referenced_old_draft = collect_referenced_owned(&old_draft, &old_owned);
+                                let referenced_new_draft = collect_referenced_owned(&doc, &old_owned);
+                                let referenced_published = collect_referenced_owned(&old_published, &old_owned);
+
+                                if !title.is_empty() { meta.title = title; }
+                                meta.draft_document = Some(doc.clone());
+                                meta.canvas_page_url = canvas_page_url;
+                                meta.canvas_image_url = canvas_image_url;
+                                meta.updated_at = now_secs();
+                                meta.owned_images.retain(|name| {
+                                    referenced_new_draft.contains(name) || referenced_published.contains(name) || !referenced_old_draft.contains(name)
+                                });
+                                for name in &old_owned {
+                                    let remove = referenced_old_draft.contains(name)
+                                        && !referenced_new_draft.contains(name)
+                                        && !referenced_published.contains(name);
+                                    if remove { let _ = fs::remove_file(state.image_path(name)).await; }
+                                }
+                                if save_template_meta(&state.data_dir, &meta).is_err() { continue; }
+                                drop(_guard);
+
+                                broadcast_ws(&state, serde_json::json!({
+                                    "type":"draft_update",
+                                    "slug": meta.slug,
+                                    "title": meta.title,
+                                    "draft_document": meta.draft_document,
+                                    "canvas_page_url": meta.canvas_page_url,
+                                    "canvas_image_url": meta.canvas_image_url,
+                                    "by": username,
+                                    "at": now_secs()
+                                }));
                             }
                         }
                     }
@@ -557,20 +655,32 @@ fn client_ip(headers: &HeaderMap) -> String {
 }
 
 async fn public_template_json(State(state): State<AppState>, headers: HeaderMap, Path(file): Path<String>) -> Response {
-    let slug = file.strip_suffix(".json").unwrap_or(&file).to_string();
-    let slug = match sanitize_slug(&slug) { Some(s) => s, None => return json_error(StatusCode::BAD_REQUEST, "invalid slug") };
+    let (slug_raw, is_draft) = if let Some(s) = file.strip_suffix(".draft.json") {
+        (s.to_string(), true)
+    } else {
+        (file.strip_suffix(".json").unwrap_or(&file).to_string(), false)
+    };
+    let slug = match sanitize_slug(&slug_raw) { Some(s) => s, None => return json_error(StatusCode::BAD_REQUEST, "invalid slug") };
     let meta = match load_template_meta(&state.data_dir, &slug) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return json_error(StatusCode::NOT_FOUND, "template not found"),
         Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, &format!("failed to load template: {e}")),
     };
-    let ip = client_ip(&headers);
-    let country = headers.get("cf-ipcountry").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    record_template_open(&state, &slug, &ip, &country, &ua, &format!("/t/{slug}.json")).await;
+
+    if !is_draft {
+        let ip = client_ip(&headers);
+        let country = headers.get("cf-ipcountry").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        record_template_open(&state, &slug, &ip, &country, &ua, &format!("/t/{slug}.json")).await;
+    }
 
     let base = base_url(&headers);
-    let doc = absolutize_document(meta.document, &base);
+    let doc = if is_draft {
+        meta.draft_document.unwrap_or(meta.document)
+    } else {
+        meta.document
+    };
+    let doc = absolutize_document(doc, &base);
     (
         [(CONTENT_TYPE, "application/json; charset=utf-8"), (CACHE_CONTROL, "no-store, no-cache, must-revalidate")],
         Json(doc),
