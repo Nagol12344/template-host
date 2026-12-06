@@ -195,6 +195,7 @@
             <button id="collapseAllTemplatesBtn" class="small shrink">Close all</button>
             <button id="addTemplateBtn" class="small shrink">Add template</button>
           </div>
+          <div id="globalProgress" class="muted">Global: load a canvas background to compute progress</div>
           <div id="templatesList"></div>
         </div>
       </div>
@@ -368,6 +369,7 @@ function renderTemplateEntries() {
         <button class="small shrink" data-act="down">Down</button>
         <button class="small danger shrink" data-act="del">Remove</button>
       </div>
+      <div class="muted" data-progress-index="${i}" style="margin:-2px 0 8px 24px;font-size:12px"></div>
       <div data-body class="${state.collapsed ? 'hidden' : ''}">
       <div class="kv"><label>Name</label><input data-k="name" value="${esc(t.name||'')}"></div>
       <div class="kv" style="margin-top:8px"><label>X</label><input data-k="x" type="number" value="${esc(t.x ?? 0)}"></div>
@@ -466,6 +468,7 @@ function renderTemplateEntries() {
   if (!doc.templates.length) box.innerHTML = '<div class="muted">No template entries. Add one.</div>';
   if (activeCanvasTemplateIndex !== null && activeCanvasTemplateIndex >= doc.templates.length) activeCanvasTemplateIndex = null;
   setActiveCanvasTemplate(activeCanvasTemplateIndex);
+  renderProgressUI();
 }
 
 async function publishCurrent() {
@@ -999,6 +1002,96 @@ function getImage(url) {
   return entry;
 }
 
+let progressStats = { totalDone:0, total:0, per: [], ready:false, reason:'' };
+
+function computeProgress() {
+  const doc = current ? ensureDocument() : null;
+  const templatesArr = doc?.templates || [];
+  if (!canvasBg || !canvasBg.img) {
+    progressStats = { totalDone:0, total:0, per: templatesArr.map(()=>null), ready:false, reason:'Load canvas background to compute progress' };
+    renderProgressUI();
+    return;
+  }
+  if (!computeProgress._bgCanvas || computeProgress._bgKey !== (canvasBg.url + ':' + canvasBg.w + 'x' + canvasBg.h)) {
+    const c = document.createElement('canvas'); c.width = canvasBg.w; c.height = canvasBg.h;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(canvasBg.img, 0, 0);
+    computeProgress._bgCanvas = c;
+    computeProgress._bgCtx = g;
+    computeProgress._bgData = g.getImageData(0,0,c.width,c.height).data;
+    computeProgress._bgKey = canvasBg.url + ':' + canvasBg.w + 'x' + canvasBg.h;
+  }
+  const bg = computeProgress._bgData;
+  const bw = canvasBg.w, bh = canvasBg.h;
+  let totalDone=0, total=0;
+  const per = templatesArr.map((t) => {
+    const src = (t.sources || []).find(s => s && s.trim());
+    if (!src) return {done:0,total:0,pct:0,reason:'no source'};
+    const entry = getImage(src);
+    if (!entry || !entry.ok) return {done:0,total:0,pct:0,reason:'loading'};
+    const img = entry.img;
+    const x = Number(t.x)||0;
+    const y = Number(t.y)||0;
+    const fw = t.frameWidth ? Number(t.frameWidth) : img.naturalWidth;
+    const fh = t.frameHeight ? Number(t.frameHeight) : img.naturalHeight;
+    const key = src + '|' + fw + '|' + fh + '|' + img.naturalWidth + '|' + img.naturalHeight;
+    if (!computeProgress._imgCache) computeProgress._imgCache = new Map();
+    let data = computeProgress._imgCache.get(key);
+    if (!data) {
+      try {
+        const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+        const g = c.getContext('2d', { willReadFrequently: true });
+        g.drawImage(img,0,0);
+        data = {data: g.getImageData(0,0,c.width,c.height).data, w:c.width, h:c.height};
+        computeProgress._imgCache.set(key, data);
+      } catch (e) {
+        return {done:0,total:0,pct:0,reason:'image not readable (CORS?)'};
+      }
+    }
+    let done=0, count=0;
+    for (let py=0; py<fh; py++) {
+      for (let px=0; px<fw; px++) {
+        const si = (py*data.w + px) * 4;
+        const a = data.data[si+3];
+        if (a < 128) continue;
+        const bx = x + px;
+        const by = y + py;
+        if (bx < 0 || by < 0 || bx >= bw || by >= bh) { count++; continue; }
+        const bi = (by*bw + bx) * 4;
+        if (data.data[si] === bg[bi] && data.data[si+1] === bg[bi+1] && data.data[si+2] === bg[bi+2]) done++;
+        count++;
+      }
+    }
+    totalDone += done; total += count;
+    return {done, total:count, pct: count? (done/count*100):0};
+  });
+  progressStats = { totalDone, total, per, ready:true };
+  renderProgressUI();
+}
+
+function renderProgressUI() {
+  const g = document.getElementById('globalProgress');
+  if (g) {
+    if (!progressStats.ready) g.textContent = progressStats.reason || 'No progress data';
+    else g.textContent = `Global: ${progressStats.totalDone.toLocaleString()} / ${progressStats.total.toLocaleString()} px (${progressStats.total ? (progressStats.totalDone/progressStats.total*100).toFixed(2) : '0.00'}%)`;
+  }
+  const per = progressStats.per || [];
+  document.querySelectorAll('[data-progress-index]').forEach((el) => {
+    const i = Number(el.dataset.progressIndex);
+    const st = per[i];
+    if (!st) { el.textContent = progressStats.ready ? '' : (progressStats.reason || ''); return; }
+    if (st.reason) { el.textContent = st.reason; return; }
+    el.textContent = `${st.done.toLocaleString()} / ${st.total.toLocaleString()} px (${st.pct.toFixed(2)}%)`;
+  });
+}
+
+function scheduleProgressCompute() {
+  const now = Date.now();
+  if (now - (scheduleProgressCompute._last || 0) < 1500) return;
+  scheduleProgressCompute._last = now;
+  setTimeout(computeProgress, 0);
+}
+
 function drawPreview() {
   const r = wrap.getBoundingClientRect();
   const w = r.width, h = r.height;
@@ -1052,9 +1145,9 @@ function drawPreview() {
   for (let idx = templatesArr.length - 1; idx >= 0; idx--) {
     const t = templatesArr[idx];
     const src = (t.sources || []).find(s => s && s.trim());
-    if (!src) return;
+    if (!src) continue;
     const entry = getImage(src);
-    if (!entry || !entry.ok) return;
+    if (!entry || !entry.ok) continue;
     const img = entry.img;
     const x = Number(t.x)||0;
     const y = Number(t.y)||0;
@@ -1080,6 +1173,7 @@ function drawPreview() {
   }
   ctx.restore();
   $('previewInfo').textContent = info + (templatesArr.length ? ` | ${templatesArr.length} template(s)` : '');
+  scheduleProgressCompute();
 }
 
 let dragMode = null; // { kind:'pan', ... } | { kind:'template', index, template, offsetX, offsetY }
