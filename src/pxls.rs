@@ -195,3 +195,122 @@ async fn load_source_bytes(src: &str, data_dir: &Path) -> Option<Vec<u8>> {
 
     None
 }
+
+#[derive(serde::Deserialize)]
+struct PxlsInfo {
+    width: u32,
+    height: u32,
+    palette: Vec<PxlsPaletteEntry>,
+}
+
+#[derive(serde::Deserialize)]
+struct PxlsPaletteEntry {
+    value: String,
+}
+
+pub fn looks_like_pxls_boarddata_url(url: &str) -> bool {
+    let lower = url.to_lowercase();
+    lower.ends_with("/boarddata") || lower.contains("/boarddata?")
+}
+
+pub async fn decode_pxls_boarddata(boarddata_url: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let info_url = pxls_info_url(boarddata_url)?;
+    let info_bytes = reqwest::get(&info_url)
+        .await
+        .map_err(|e| format!("failed to fetch pxls info: {e}"))?
+        .bytes()
+        .await
+        .map_err(|e| format!("failed to read pxls info: {e}"))?;
+    let info: PxlsInfo = serde_json::from_slice(&info_bytes)
+        .map_err(|e| format!("failed to parse pxls info: {e}"))?;
+
+    if info.width == 0 || info.height == 0 {
+        return Err("pxls info has invalid dimensions".to_string());
+    }
+
+    let pixels = (info.width as usize) * (info.height as usize);
+    let palette: Vec<[u8; 4]> = info
+        .palette
+        .iter()
+        .map(|e| parse_hex_color(&e.value).unwrap_or([0, 0, 0, 255]))
+        .collect();
+
+    let mut rgba = vec![0u8; pixels * 4];
+
+    if bytes.len() == pixels {
+        // 1 byte per pixel, 0xFF = transparent
+        for (i, &idx) in bytes.iter().enumerate() {
+            let out = &mut rgba[i * 4..i * 4 + 4];
+            if idx == 0xFF {
+                out.copy_from_slice(&[0, 0, 0, 0]);
+            } else if let Some(color) = palette.get(idx as usize) {
+                out.copy_from_slice(color);
+            }
+        }
+    } else if bytes.len() == pixels * 2 {
+        // 2 bytes per pixel (little-endian), 0xFFFF = transparent
+        for i in 0..pixels {
+            let idx = u16::from_le_bytes([bytes[i * 2], bytes[i * 2 + 1]]);
+            let out = &mut rgba[i * 4..i * 4 + 4];
+            if idx == 0xFFFF {
+                out.copy_from_slice(&[0, 0, 0, 0]);
+            } else if let Some(color) = palette.get(idx as usize) {
+                out.copy_from_slice(color);
+            }
+        }
+    } else {
+        return Err(format!(
+            "boarddata size {} does not match {}x{} (expected {} or {})",
+            bytes.len(),
+            info.width,
+            info.height,
+            pixels,
+            pixels * 2
+        ));
+    }
+
+    let image = RgbaImage::from_raw(info.width, info.height, rgba)
+        .ok_or_else(|| "failed to build image from boarddata".to_string())?;
+    let mut out = Cursor::new(Vec::new());
+    image
+        .write_to(&mut out, ImageFormat::Png)
+        .map_err(|e| format!("failed to encode boarddata png: {e}"))?;
+    Ok(out.into_inner())
+}
+
+fn pxls_info_url(boarddata_url: &str) -> Result<String, String> {
+    let mut parsed = reqwest::Url::parse(boarddata_url).map_err(|e| e.to_string())?;
+    let path = parsed.path().to_string();
+    let base_path = path
+        .strip_suffix("/boarddata")
+        .unwrap_or(path.as_str())
+        .trim_end_matches('/');
+    let info_path = if base_path.is_empty() {
+        "/info".to_string()
+    } else {
+        format!("{base_path}/info")
+    };
+    parsed.set_path(&info_path);
+    parsed.set_query(None);
+    Ok(parsed.to_string())
+}
+
+fn parse_hex_color(v: &str) -> Option<[u8; 4]> {
+    let s = v.trim().trim_start_matches('#');
+    match s.len() {
+        6 => {
+            let r = u8::from_str_radix(&s[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&s[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&s[4..6], 16).ok()?;
+            Some([r, g, b, 255])
+        }
+        8 => {
+            let r = u8::from_str_radix(&s[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&s[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&s[4..6], 16).ok()?;
+            let a = u8::from_str_radix(&s[6..8], 16).ok()?;
+            Some([r, g, b, a])
+        }
+        _ => None,
+    }
+}

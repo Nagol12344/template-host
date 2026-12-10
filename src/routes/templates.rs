@@ -533,9 +533,6 @@ pub async fn proxy_image(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("application/octet-stream")
         .to_string();
-    if !content_type.starts_with("image/") && !content_type.starts_with("application/octet-stream") {
-        return json_error(StatusCode::BAD_REQUEST, "URL did not return an image");
-    }
 
     let bytes = match resp.bytes().await {
         Ok(b) => b,
@@ -547,8 +544,40 @@ pub async fn proxy_image(
         }
     };
 
-    if bytes.len() > 25 * 1024 * 1024 {
+    if bytes.len() > 40 * 1024 * 1024 {
         return json_error(StatusCode::BAD_REQUEST, "image too large");
+    }
+
+    // Pxls-style canvases can serve raw board state (not an image).
+    let is_binary = content_type.starts_with("application/octet-stream")
+        || content_type.starts_with("application/binary");
+    if crate::pxls::looks_like_pxls_boarddata_url(&url) || (is_binary && !content_type.starts_with("image/")) {
+        match crate::pxls::decode_pxls_boarddata(&url, &bytes).await {
+            Ok(png) => {
+                return (
+                    [
+                        (CONTENT_TYPE, "image/png".to_string()),
+                        (CACHE_CONTROL, "no-store".to_string()),
+                    ],
+                    png,
+                )
+                    .into_response();
+            }
+            Err(e) => {
+                // If it looked like boarddata but failed, report clearly.
+                if crate::pxls::looks_like_pxls_boarddata_url(&url) {
+                    return json_error(
+                        StatusCode::BAD_GATEWAY,
+                        &format!("failed to decode pxls boarddata: {e}"),
+                    );
+                }
+                // Otherwise fall through to normal image handling.
+            }
+        }
+    }
+
+    if !content_type.starts_with("image/") && !content_type.starts_with("application/octet-stream") && !content_type.starts_with("application/binary") {
+        return json_error(StatusCode::BAD_REQUEST, "URL did not return an image");
     }
 
     (

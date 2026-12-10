@@ -88,10 +88,12 @@ async function refreshUsers() {
 
     const controls = document.createElement('div');
     controls.className = 'row';
+    controls.style.flexWrap = 'wrap';
+    controls.style.alignItems = 'stretch';
 
     const typeSel = document.createElement('select');
-    typeSel.className = 'shrink';
-    typeSel.style.flex = '1';
+    typeSel.style.flex = '1 1 160px';
+    typeSel.style.minWidth = '0';
     typeSel.innerHTML = `
       <option value="management">Management</option>
       <option value="all">All templates</option>
@@ -99,8 +101,8 @@ async function refreshUsers() {
     typeSel.value = u.access?.type || 'all';
 
     const slugInp = document.createElement('input');
-    slugInp.className = 'shrink';
-    slugInp.style.flex = '1';
+    slugInp.style.flex = '1 1 140px';
+    slugInp.style.minWidth = '0';
     slugInp.placeholder = 'template slug';
     slugInp.value = u.access?.type === 'template' ? (u.access.slug || '') : '';
     slugInp.style.display = typeSel.value === 'template' ? '' : 'none';
