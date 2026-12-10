@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Template Hoster</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <div class="app">
+    <div class="pane pad">
+      <div class="topbar">
+        <div>
+          <h1>Template Hoster</h1>
+          <div class="muted" id="authState">Loading...</div>
+        </div>
+        <button id="logoutBtn" class="hidden small">Logout</button>
+      </div>
+
+      <div id="loginCard" class="card stack hidden">
+        <h2>Sign in</h2>
+        <div class="muted">Sign in with Discord to access the template editor.</div>
+        <button class="primary" id="discordLoginBtn">Login with Discord</button>
+        <div id="loginHint" class="muted" style="font-size:12px"></div>
+      </div>
+
+      <div id="authedLeft" class="hidden stack">
+        <div class="card stack">
+          <div class="row" style="align-items:flex-end;">
+            <div><h2>Templates</h2></div>
+            <button id="newTemplateBtn" class="small shrink">New</button>
+            <button id="refreshBtn" class="small shrink">Refresh</button>
+          </div>
+          <div id="templateList" class="list"></div>
+        </div>
+
+        <div class="card stack">
+          <div class="row"><h2 style="margin:0">Live activity</h2><span id="wsStatus" class="pill">offline</span></div>
+          <div id="wsPresence" class="muted">No live connection.</div>
+          <div id="wsLog" style="max-height:180px; overflow:auto; font-size:12px; display:flex; flex-direction:column; gap:6px;"></div>
+        </div>
+
+        <div id="adminCard" class="card stack hidden">
+          <h2>Access control (management)</h2>
+          <div class="muted" style="font-size:12px">Grant access by Discord user ID. Access can be <b>management</b> (full server), <b>all</b> (all templates), or <b>one</b> template (by slug).</div>
+          <div id="userList" class="list"></div>
+          <h3 style="margin-top:8px;">Add / update access</h3>
+          <input id="accessDiscordId" placeholder="Discord user ID (numbers)" />
+          <input id="accessUsername" placeholder="Label/username (optional)" />
+          <select id="accessType">
+            <option value="management">Management (full access)</option>
+            <option value="all">All templates</option>
+            <option value="template">One template (by slug)</option>
+          </select>
+          <input id="accessTemplateSlug" placeholder="Template slug (for one-template access)" />
+          <button id="saveAccessBtn" class="primary">Save access</button>
+        </div>
+      </div>
+      <div id="status" class="status"></div>
+    </div>
+
+    <div class="pane pad">
+      <div class="topbar">
+        <h2 id="editorTitle">Template editor</h2>
+        <div class="row" style="max-width:520px">
+          <button id="metricsBtn" class="small shrink">Metrics</button>
+          <button id="saveBtn" class="small">Save draft</button>
+          <button id="publishBtn" class="primary small">Publish</button>
+          <button id="rollbackBtn" class="small">Rollback</button>
+          <button id="deleteBtn" class="danger small">Delete</button>
+        </div>
+      </div>
+      <div id="metricsPanel" class="hidden stack">
+        <div class="card stack">
+          <div class="row"><h2 style="margin:0">Metrics</h2><button id="closeMetricsBtn" class="small shrink">Close</button></div>
+          <div class="muted">Template JSON opens (no userscript changes). Locations use Cloudflare country header when available.</div>
+          <div id="metricsSummary" class="row"></div>
+        </div>
+        <div class="card stack">
+          <h2>Opens over time</h2>
+          <div id="chartDays"></div>
+        </div>
+        <div class="card stack">
+          <h2>Opens by template</h2>
+          <div id="chartTemplates"></div>
+        </div>
+        <div class="card stack">
+          <h2>Visits after last update</h2>
+          <div id="chartSinceUpdate"></div>
+        </div>
+        <div class="card stack">
+          <h2>Devices</h2>
+          <div id="chartDevices"></div>
+        </div>
+        <div class="card stack">
+          <h2>Countries</h2>
+          <div id="chartCountries"></div>
+        </div>
+        <div class="card stack">
+          <h2>Recent opens</h2>
+          <div id="recentOpens" style="max-height:300px;overflow:auto;font-size:12px"></div>
+        </div>
+      </div>
+      <div id="editorEmpty" class="muted">Select or create a template.</div>
+      <div id="editor" class="hidden stack">
+        <div class="card stack">
+          <div class="kv"><label>Slug</label><input id="slug" placeholder="my-template" /></div>
+          <div class="kv"><label>Title</label><input id="title" placeholder="Display title" /></div>
+          <div class="kv"><label>Published JSON</label><input id="publicUrl" readonly /></div>
+          <div class="kv"><label>Draft JSON</label><input id="draftUrl" readonly /></div>
+          <div class="kv"><label>Faction</label><input id="faction" placeholder="Faction name" /></div>
+          <div class="kv"><label>Contact</label><input id="contact" placeholder="Contact" /></div>
+          <div class="muted" id="publishState"></div>
+        </div>
+
+        <div class="card stack">
+          <h2>Canvas background</h2>
+          <div class="muted">Load the target canvas so you can place templates on it. For Ludwig, the page URL is enough (canvas image will be inferred).</div>
+          <div class="kv"><label>Canvas page URL</label><input id="canvasPageUrl" placeholder="https://fast.ludwig.gg/place" /></div>
+          <div class="kv"><label>Canvas image URL</label><input id="canvasImageUrl" placeholder="https://.../canvas.png" /></div>
+          <div class="row">
+            <button id="loadCanvasBtn" class="small">Load canvas</button>
+            <button id="refreshCanvasBtn" class="small">Refresh</button>
+            <button id="clearCanvasBtn" class="small">Clear</button>
+          </div>
+        </div>
+
+        <div class="card stack">
+          <h2>Pxls template (combined overlay)</h2>
+          <div class="muted">Exports all template entries as one overlay image (for pxls-style canvases). Separate from the Charity JSON template.</div>
+          <div class="kv"><label>Overlay PNG URL</label><input id="pxlsOverlayUrl" readonly /></div>
+          <div class="kv"><label>Pxls canvas URL</label><input id="pxlsCanvasBase" placeholder="https://pxls.space/" /></div>
+          <div class="kv"><label>Pxls link</label><input id="pxlsLink" readonly /></div>
+          <div class="row">
+            <button id="copyPxlsLinkBtn" class="small">Copy pxls link</button>
+            <button id="openPxlsOverlayBtn" class="small">Open overlay PNG</button>
+          </div>
+          <div id="pxlsInfo" class="muted" style="font-size:12px"></div>
+        </div>
+
+        <div class="card stack">
+          <div class="row"><h2 style="margin:0">Whitelist</h2><button id="addWhitelistBtn" class="small shrink">Add</button></div>
+          <div id="whitelistList"></div>
+        </div>
+
+        <div class="card stack">
+          <div class="row">
+            <h2 style="margin:0">Templates</h2>
+            <button id="collapseAllTemplatesBtn" class="small shrink">Close all</button>
+            <button id="addTemplateBtn" class="small shrink">Add template</button>
+          </div>
+          <div id="globalProgress" class="muted">Global: load a canvas background to compute progress</div>
+          <div id="templatesList"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="pane">
+      <div id="canvasWrap">
+        <canvas id="preview"></canvas>
+        <div class="overlay-info">
+          <div class="row" style="gap:8px; align-items:center;">
+            <strong style="flex:1">Canvas preview</strong>
+            <label class="shrink" style="font-size:12px; display:flex; gap:6px; align-items:center; pointer-events:auto; color:#f3f4f6;">
+              <input id="lockTemplateMove" type="checkbox" style="width:auto" /> Lock move
+            </label>
+          </div>
+          <div class="muted">Drag to pan. Middle mouse pans. Mouse wheel to zoom. Images are drawn at template X/Y.</div>
+          <div id="previewInfo" class="muted"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+<script src="/app.js"></script>
+</body>
+</html>

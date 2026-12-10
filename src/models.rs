@@ -1,12 +1,56 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AccessGrant {
+    /// Full server management: manage users/access and all templates.
+    Management,
+    /// Can view/edit/publish all templates.
+    All,
+    /// Can view/edit/publish only one template (by slug).
+    Template { slug: String },
+}
+
+impl AccessGrant {
+    pub fn is_management(&self) -> bool {
+        matches!(self, AccessGrant::Management)
+    }
+
+    pub fn can_access_template(&self, slug: &str) -> bool {
+        match self {
+            AccessGrant::Management | AccessGrant::All => true,
+            AccessGrant::Template { slug: allowed } => allowed == slug,
+        }
+    }
+
+    pub fn can_manage_users(&self) -> bool {
+        matches!(self, AccessGrant::Management)
+    }
+
+    pub fn can_manage_all_templates(&self) -> bool {
+        matches!(self, AccessGrant::Management | AccessGrant::All)
+    }
+
+    pub fn label(&self) -> String {
+        match self {
+            AccessGrant::Management => "management".to_string(),
+            AccessGrant::All => "all".to_string(),
+            AccessGrant::Template { slug } => format!("template:{slug}"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct User {
     pub id: String,
+    pub discord_id: String,
     pub username: String,
-    pub password_hash: String,
-    pub is_admin: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    pub access: AccessGrant,
     pub created_at: u64,
+    #[serde(default)]
+    pub last_login_at: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -91,6 +135,11 @@ pub struct TemplateMeta {
     pub draft_document: Option<TemplateDocument>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub published_at: Option<u64>,
+    /// Previous published version (one-step rollback).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_document: Option<TemplateDocument>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_published_at: Option<u64>,
     #[serde(default)]
     pub owned_images: Vec<String>, // filenames under data/images
     #[serde(default, skip_serializing_if = "Option::is_none")]

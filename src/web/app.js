@@ -1,223 +1,3 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Template Hoster</title>
-  <style>
-    :root { --bg:#111315; --panel:#1a1d21; --panel2:#22262b; --line:#3a3f45; --text:#f3f4f6; --muted:#a7b0ba; --accent:#7dd3a7; --danger:#ef6a6a; --warn:#f2c14e; }
-    * { box-sizing: border-box; }
-    body { margin:0; font:14px/1.4 ui-sans-serif, system-ui, sans-serif; color:var(--text); background:var(--bg); }
-    button, input, textarea, select { font:inherit; color:inherit; }
-    button { background:#2a2f35; border:1px solid var(--line); padding:8px 10px; border-radius:6px; cursor:pointer; }
-    button:hover { background:#333941; }
-    button.primary { background:#245a42; border-color:#2f7a59; }
-    button.danger { background:#5a2424; border-color:#7a2f2f; }
-    button.small { padding:4px 8px; font-size:12px; }
-    input, textarea { width:100%; background:#121416; border:1px solid var(--line); padding:8px; border-radius:6px; }
-    textarea { min-height:90px; resize:vertical; font-family: ui-monospace, SFMono-Regular, monospace; font-size:12px; }
-    .app { display:grid; grid-template-columns: 320px 420px 1fr; min-height:100vh; }
-    .pane { border-right:1px solid var(--line); min-width:0; }
-    .pane:last-child { border-right:0; }
-    .pad { padding:14px; }
-    h1,h2,h3 { margin:0 0 10px 0; font-weight:600; }
-    h1 { font-size:20px; }
-    h2 { font-size:15px; color:var(--muted); }
-    .muted { color:var(--muted); }
-    .row { display:flex; gap:8px; align-items:center; }
-    .row > * { flex:1; }
-    .row > .shrink { flex:0 0 auto; }
-    .stack { display:flex; flex-direction:column; gap:10px; }
-    .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; }
-    .list { display:flex; flex-direction:column; gap:6px; }
-    .list button { text-align:left; width:100%; }
-    .list button.active { outline:2px solid var(--accent); }
-    .kv { display:grid; grid-template-columns: 120px 1fr; gap:8px; align-items:center; }
-    .template-card { background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:10px; margin-bottom:10px; }
-    .template-card h3 { font-size:14px; margin-bottom:8px; }
-    .source-row { display:flex; gap:6px; margin-bottom:6px; }
-    .source-row input { flex:1; }
-    .topbar { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px; }
-    .status { min-height:20px; color:var(--muted); margin-top:8px; white-space:pre-wrap; }
-    .status.error { color:var(--danger); }
-    .status.ok { color:var(--accent); }
-    #canvasWrap { position:relative; height: calc(100vh - 0px); overflow:hidden; background-color:#1b1f24;
-      background-image:
-        linear-gradient(45deg, #24282d 25%, transparent 25%),
-        linear-gradient(-45deg, #24282d 25%, transparent 25%),
-        linear-gradient(45deg, transparent 75%, #24282d 75%),
-        linear-gradient(-45deg, transparent 75%, #24282d 75%);
-      background-size: 32px 32px;
-      background-position: 0 0, 0 16px, 16px -16px, -16px 0px;
-    }
-    #preview { position:absolute; inset:0; width:100%; height:100%; display:block; cursor:grab; }
-    #preview.dragging { cursor:grabbing; }
-    .overlay-info { position:absolute; left:10px; top:10px; background:rgba(0,0,0,.55); border:1px solid #444; padding:8px 10px; border-radius:6px; font-size:12px; pointer-events:none; }
-    .pill { display:inline-block; padding:2px 6px; border-radius:999px; background:#333; color:#ddd; font-size:12px; }
-    .hidden { display:none !important; }
-    @media (max-width: 1200px) { .app { grid-template-columns: 1fr; } #canvasWrap { height: 60vh; } .pane { border-right:0; border-bottom:1px solid var(--line); } }
-  </style>
-</head>
-<body>
-  <div class="app">
-    <div class="pane pad">
-      <div class="topbar">
-        <div>
-          <h1>Template Hoster</h1>
-          <div class="muted" id="authState">Loading...</div>
-        </div>
-        <button id="logoutBtn" class="hidden small">Logout</button>
-      </div>
-
-      <div id="setupCard" class="card stack hidden">
-        <h2>First-time setup</h2>
-        <div class="muted">Create the first admin account.</div>
-        <input id="setupUser" placeholder="Username" />
-        <input id="setupPass" type="password" placeholder="Password (min 8 chars)" />
-        <button class="primary" id="setupBtn">Create admin</button>
-      </div>
-
-      <div id="loginCard" class="card stack hidden">
-        <h2>Login</h2>
-        <input id="loginUser" placeholder="Username" />
-        <input id="loginPass" type="password" placeholder="Password" />
-        <button class="primary" id="loginBtn">Login</button>
-      </div>
-
-      <div id="authedLeft" class="hidden stack">
-        <div class="card stack">
-          <div class="row" style="align-items:flex-end;">
-            <div><h2>Templates</h2></div>
-            <button id="newTemplateBtn" class="small shrink">New</button>
-            <button id="refreshBtn" class="small shrink">Refresh</button>
-          </div>
-          <div id="templateList" class="list"></div>
-        </div>
-
-        <div class="card stack">
-          <div class="row"><h2 style="margin:0">Live activity</h2><span id="wsStatus" class="pill">offline</span></div>
-          <div id="wsPresence" class="muted">No live connection.</div>
-          <div id="wsLog" style="max-height:180px; overflow:auto; font-size:12px; display:flex; flex-direction:column; gap:6px;"></div>
-        </div>
-
-        <div class="card stack">
-          <h2>Account</h2>
-          <input id="newPassword" type="password" placeholder="New password (min 8 chars)" />
-          <button id="changePwBtn">Change my password</button>
-        </div>
-
-        <div id="adminCard" class="card stack hidden">
-          <h2>Users (admin)</h2>
-          <div id="userList" class="list"></div>
-          <h3 style="margin-top:8px;">Create user</h3>
-          <input id="newUserName" placeholder="Username" />
-          <input id="newUserPass" type="password" placeholder="Password" />
-          <label class="row" style="flex:0"><input id="newUserAdmin" type="checkbox" class="shrink" style="width:auto" /> <span class="shrink">Admin</span></label>
-          <button id="createUserBtn">Create user</button>
-        </div>
-      </div>
-      <div id="status" class="status"></div>
-    </div>
-
-    <div class="pane pad">
-      <div class="topbar">
-        <h2 id="editorTitle">Template editor</h2>
-        <div class="row" style="max-width:420px">
-          <button id="metricsBtn" class="small shrink">Metrics</button>
-          <button id="saveBtn" class="small">Save draft</button>
-          <button id="publishBtn" class="primary small">Publish</button>
-          <button id="deleteBtn" class="danger small">Delete</button>
-        </div>
-      </div>
-      <div id="metricsPanel" class="hidden stack">
-        <div class="card stack">
-          <div class="row"><h2 style="margin:0">Metrics</h2><button id="closeMetricsBtn" class="small shrink">Close</button></div>
-          <div class="muted">Template JSON opens (no userscript changes). Locations use Cloudflare country header when available.</div>
-          <div id="metricsSummary" class="row"></div>
-        </div>
-        <div class="card stack">
-          <h2>Opens over time</h2>
-          <div id="chartDays"></div>
-        </div>
-        <div class="card stack">
-          <h2>Opens by template</h2>
-          <div id="chartTemplates"></div>
-        </div>
-        <div class="card stack">
-          <h2>Visits after last update</h2>
-          <div id="chartSinceUpdate"></div>
-        </div>
-        <div class="card stack">
-          <h2>Devices</h2>
-          <div id="chartDevices"></div>
-        </div>
-        <div class="card stack">
-          <h2>Countries</h2>
-          <div id="chartCountries"></div>
-        </div>
-        <div class="card stack">
-          <h2>Recent opens</h2>
-          <div id="recentOpens" style="max-height:300px;overflow:auto;font-size:12px"></div>
-        </div>
-      </div>
-      <div id="editorEmpty" class="muted">Select or create a template.</div>
-      <div id="editor" class="hidden stack">
-        <div class="card stack">
-          <div class="kv"><label>Slug</label><input id="slug" placeholder="my-template" /></div>
-          <div class="kv"><label>Title</label><input id="title" placeholder="Display title" /></div>
-          <div class="kv"><label>Published JSON</label><input id="publicUrl" readonly /></div>
-          <div class="kv"><label>Draft JSON</label><input id="draftUrl" readonly /></div>
-          <div class="kv"><label>Faction</label><input id="faction" placeholder="Faction name" /></div>
-          <div class="kv"><label>Contact</label><input id="contact" placeholder="Contact" /></div>
-          <div class="muted" id="publishState"></div>
-        </div>
-
-        <div class="card stack">
-          <h2>Canvas background</h2>
-          <div class="muted">Load the target canvas so you can place templates on it. For Ludwig, the page URL is enough (canvas image will be inferred).</div>
-          <div class="kv"><label>Canvas page URL</label><input id="canvasPageUrl" placeholder="https://fast.ludwig.gg/place" /></div>
-          <div class="kv"><label>Canvas image URL</label><input id="canvasImageUrl" placeholder="https://.../canvas.png" /></div>
-          <div class="row">
-            <button id="loadCanvasBtn" class="small">Load canvas</button>
-            <button id="refreshCanvasBtn" class="small">Refresh</button>
-            <button id="clearCanvasBtn" class="small">Clear</button>
-          </div>
-        </div>
-
-        <div class="card stack">
-          <div class="row"><h2 style="margin:0">Whitelist</h2><button id="addWhitelistBtn" class="small shrink">Add</button></div>
-          <div id="whitelistList"></div>
-        </div>
-
-        <div class="card stack">
-          <div class="row">
-            <h2 style="margin:0">Templates</h2>
-            <button id="collapseAllTemplatesBtn" class="small shrink">Close all</button>
-            <button id="addTemplateBtn" class="small shrink">Add template</button>
-          </div>
-          <div id="globalProgress" class="muted">Global: load a canvas background to compute progress</div>
-          <div id="templatesList"></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="pane">
-      <div id="canvasWrap">
-        <canvas id="preview"></canvas>
-        <div class="overlay-info">
-          <div class="row" style="gap:8px; align-items:center;">
-            <strong style="flex:1">Canvas preview</strong>
-            <label class="shrink" style="font-size:12px; display:flex; gap:6px; align-items:center; pointer-events:auto; color:#f3f4f6;">
-              <input id="lockTemplateMove" type="checkbox" style="width:auto" /> Lock move
-            </label>
-          </div>
-          <div class="muted">Drag to pan. Middle mouse pans. Mouse wheel to zoom. Images are drawn at template X/Y.</div>
-          <div id="previewInfo" class="muted"></div>
-        </div>
-      </div>
-    </div>
-  </div>
-<script>
 const $ = (id) => document.getElementById(id);
 let me = null;
 let templates = [];
@@ -240,28 +20,124 @@ function api(path, opts={}) {
   });
 }
 
+function accessLabel(access) {
+  if (!access) return '';
+  if (access.type === 'management') return 'management';
+  if (access.type === 'all') return 'all templates';
+  if (access.type === 'template') return `template: ${access.slug || '?'}`;
+  return '';
+}
+
+function canManageAllTemplates() {
+  return !!me?.access && (me.access.type === 'management' || me.access.type === 'all');
+}
+
+function isManagement() {
+  return !!me?.access && me.access.type === 'management';
+}
+
 async function loadMe() {
   me = await api('/api/me');
-  $('authState').textContent = me.authenticated ? `Signed in as ${me.username}${me.is_admin ? ' (admin)' : ''}` : (me.has_users ? 'Not signed in' : 'No users yet');
-  $('setupCard').classList.toggle('hidden', me.has_users);
-  $('loginCard').classList.toggle('hidden', !me.has_users || me.authenticated);
+  const who = me.authenticated
+    ? `Signed in as ${me.username} (${accessLabel(me.access)})`
+    : 'Not signed in';
+  $('authState').textContent = who;
+  $('loginCard').classList.toggle('hidden', me.authenticated);
+  $('loginHint').textContent = me.discord_auth_configured
+    ? 'You will be redirected to Discord for authorization.'
+    : 'Discord auth is not configured on the server. Set DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET.';
+  $('discordLoginBtn').disabled = !me.discord_auth_configured;
   $('authedLeft').classList.toggle('hidden', !me.authenticated);
   $('logoutBtn').classList.toggle('hidden', !me.authenticated);
-  $('adminCard').classList.toggle('hidden', !(me.authenticated && me.is_admin));
-  if (me.authenticated) { await refreshTemplates(); if (me.is_admin) await refreshUsers(); connectWs(); }
-  else { templates=[]; current=null; renderList(); renderEditor(); try { ws?.close(); } catch {} ws=null; wsSetStatus('offline', false); wsPeers.clear(); wsRenderPresence(); }
+  $('adminCard').classList.toggle('hidden', !(me.authenticated && isManagement()));
+  $('newTemplateBtn').classList.toggle('hidden', !canManageAllTemplates());
+  $('metricsBtn').classList.toggle('hidden', !canManageAllTemplates());
+
+  if (me.authenticated) {
+    await refreshTemplates();
+    if (isManagement()) await refreshUsers();
+    connectWs();
+  } else {
+    templates = [];
+    current = null;
+    renderList();
+    renderEditor();
+    try { ws?.close(); } catch {}
+    ws = null;
+    wsSetStatus('offline', false);
+    wsPeers.clear();
+    wsRenderPresence();
+  }
 }
 
 async function refreshUsers() {
   const users = await api('/api/users');
   const box = $('userList'); box.innerHTML = '';
   for (const u of users) {
-    const row = document.createElement('div'); row.className='row';
-    const label = document.createElement('div'); label.textContent = `${u.username}${u.is_admin?' (admin)':''}`; label.className='shrink'; label.style.flex='1';
-    const del = document.createElement('button'); del.textContent='Delete'; del.className='small danger shrink';
-    del.onclick = async () => { if (!confirm(`Delete user ${u.username}?`)) return; try { await api('/api/users/'+encodeURIComponent(u.id), {method:'DELETE'}); showStatus('User deleted','ok'); await refreshUsers(); } catch(e){ showStatus(e.message,'error'); } };
-    row.append(label, del); box.appendChild(row);
+    const row = document.createElement('div');
+    row.className = 'template-card';
+    row.style.marginBottom = '6px';
+
+    const title = document.createElement('div');
+    title.innerHTML = `<strong>${esc(u.username || '(unknown)')}</strong> <span class="muted">(${esc(u.discord_id)})</span>`;
+
+    const access = document.createElement('div');
+    access.className = 'muted';
+    access.style.margin = '4px 0 8px 0';
+    access.textContent = `Access: ${accessLabel(u.access)}`;
+
+    const controls = document.createElement('div');
+    controls.className = 'row';
+
+    const typeSel = document.createElement('select');
+    typeSel.className = 'shrink';
+    typeSel.style.flex = '1';
+    typeSel.innerHTML = `
+      <option value="management">Management</option>
+      <option value="all">All templates</option>
+      <option value="template">One template</option>`;
+    typeSel.value = u.access?.type || 'all';
+
+    const slugInp = document.createElement('input');
+    slugInp.className = 'shrink';
+    slugInp.style.flex = '1';
+    slugInp.placeholder = 'template slug';
+    slugInp.value = u.access?.type === 'template' ? (u.access.slug || '') : '';
+    slugInp.style.display = typeSel.value === 'template' ? '' : 'none';
+
+    typeSel.onchange = () => { slugInp.style.display = typeSel.value === 'template' ? '' : 'none'; };
+
+    const saveBtn = document.createElement('button');
+    saveBtn.className = 'small shrink';
+    saveBtn.textContent = 'Save';
+    saveBtn.onclick = async () => {
+      try {
+        const access = typeSel.value === 'template'
+          ? { type: 'template', slug: slugInp.value.trim() }
+          : { type: typeSel.value };
+        await api('/api/users/' + encodeURIComponent(u.id) + '/access', { method: 'PUT', body: { access } });
+        showStatus('Access updated', 'ok');
+        await refreshUsers();
+      } catch (e) { showStatus(e.message, 'error'); }
+    };
+
+    const del = document.createElement('button');
+    del.className = 'small danger shrink';
+    del.textContent = 'Delete';
+    del.onclick = async () => {
+      if (!confirm(`Remove access for ${u.username} (${u.discord_id})?`)) return;
+      try {
+        await api('/api/users/' + encodeURIComponent(u.id), { method: 'DELETE' });
+        showStatus('User removed', 'ok');
+        await refreshUsers();
+      } catch (e) { showStatus(e.message, 'error'); }
+    };
+
+    controls.append(typeSel, slugInp, saveBtn, del);
+    row.append(title, access, controls);
+    box.appendChild(row);
   }
+  if (!users.length) box.innerHTML = '<div class="muted">No users yet.</div>';
 }
 
 async function refreshTemplates() {
@@ -309,14 +185,76 @@ function ensureDocument() {
   return current.draft_document;
 }
 
+function computePxlsBounds(doc) {
+  const entries = (doc?.templates || []);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  let any = false;
+  for (const t of entries) {
+    const src = (t.sources || []).find(s => s && s.trim());
+    if (!src) continue;
+    let w = t.frameWidth != null ? Number(t.frameWidth) : null;
+    let h = t.frameHeight != null ? Number(t.frameHeight) : null;
+    if (!w || !h) {
+      const abs = new URL(src, location.origin).href;
+      const entry = imageCache.get(abs);
+      if (entry && entry.ok) {
+        w = w || entry.img.naturalWidth;
+        h = h || entry.img.naturalHeight;
+      }
+    }
+    if (!w || !h) continue;
+    const x = Number(t.x) || 0;
+    const y = Number(t.y) || 0;
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x + w);
+    maxY = Math.max(maxY, y + h);
+    any = true;
+  }
+  if (!any) return null;
+  return { ox: minX, oy: minY, tw: maxX - minX, th: maxY - minY };
+}
+
+function updatePxlsUi() {
+  if (!current || !current.slug) {
+    if ($('pxlsOverlayUrl')) $('pxlsOverlayUrl').value = '';
+    if ($('pxlsLink')) $('pxlsLink').value = '';
+    if ($('pxlsInfo')) $('pxlsInfo').textContent = '';
+    return;
+  }
+  const doc = ensureDocument();
+  const overlayUrl = location.origin + '/t/' + encodeURIComponent(current.slug) + '.pxls.png';
+  $('pxlsOverlayUrl').value = overlayUrl;
+  const bounds = computePxlsBounds(doc);
+  const base = ($('pxlsCanvasBase').value || '').trim().replace(/#.*$/, '');
+  if (!bounds) {
+    $('pxlsInfo').textContent = 'No renderable template entries with known size yet (set frame size or load images).';
+    $('pxlsLink').value = '';
+    return;
+  }
+  $('pxlsInfo').textContent = `ox=${bounds.ox} oy=${bounds.oy} tw=${bounds.tw} th=${bounds.th}`;
+  if (!base) {
+    $('pxlsLink').value = '';
+    return;
+  }
+  const params = new URLSearchParams();
+  params.set('template', overlayUrl);
+  params.set('ox', String(bounds.ox));
+  params.set('oy', String(bounds.oy));
+  params.set('tw', String(bounds.tw));
+  params.set('title', current.title || current.slug || 'template');
+  $('pxlsLink').value = base + '#' + params.toString();
+}
+
 function renderEditor() {
   const has = !!current;
   $('metricsPanel').classList.add('hidden');
   $('editor').classList.toggle('hidden', !has);
   $('editorEmpty').classList.toggle('hidden', has);
-  $('deleteBtn').disabled = !has || !!current?.isNew;
+  $('deleteBtn').disabled = !has || !!current?.isNew || !canManageAllTemplates();
+  $('rollbackBtn').disabled = !has || !!current?.isNew;
   $('slug').disabled = !has || !current?.isNew;
-  if (!has) { $('editorTitle').textContent = 'Template editor'; drawPreview(); return; }
+  if (!has) { $('editorTitle').textContent = 'Template editor'; drawPreview(); updatePxlsUi(); return; }
   const doc = ensureDocument();
   $('editorTitle').textContent = current.isNew ? 'New template' : `Editing: ${current.slug}`;
   $('slug').value = current.slug || '';
@@ -330,6 +268,7 @@ function renderEditor() {
   $('canvasImageUrl').value = current.canvas_image_url || '';
   renderWhitelist();
   renderTemplateEntries();
+  updatePxlsUi();
 }
 
 function renderWhitelist() {
@@ -340,7 +279,7 @@ function renderWhitelist() {
     row.innerHTML = `<div class="row" style="margin-bottom:8px"><strong style="flex:1">Entry ${i+1}</strong><button class="small danger shrink" data-act="del">Remove</button></div>
       <div class="kv"><label>Name</label><input data-k="name" value="${esc(w.name||'')}" placeholder="Name"></div>
       <div class="kv" style="margin-top:8px"><label>URL</label><input data-k="url" value="${esc(w.url||'')}" placeholder="https://.../template.json"></div>`;
-    row.querySelector('[data-act="del"]').onclick = () => { doc.whitelist.splice(i,1); dirty=true; renderWhitelist(); };
+    row.querySelector('[data-act="del"]').onclick = () => { doc.whitelist.splice(i,1); dirty=true; renderWhitelist(); sendDraftUpdate(); };
     row.querySelectorAll('input').forEach(inp => inp.oninput = (e) => { w[e.target.dataset.k] = e.target.value; dirty=true; });
     box.appendChild(row);
   });
@@ -397,7 +336,7 @@ function renderTemplateEntries() {
     card.querySelector('[data-act="del"]').onclick = () => { doc.templates.splice(i,1); dirty=true; renderTemplateEntries(); drawPreview(); sendDraftUpdate(); };
     card.querySelector('[data-act="up"]').onclick = () => { if (i===0) return; [doc.templates[i-1],doc.templates[i]]=[doc.templates[i],doc.templates[i-1]]; dirty=true; renderTemplateEntries(); drawPreview(); sendDraftUpdate(); };
     card.querySelector('[data-act="down"]').onclick = () => { if (i>=doc.templates.length-1) return; [doc.templates[i+1],doc.templates[i]]=[doc.templates[i],doc.templates[i+1]]; dirty=true; renderTemplateEntries(); drawPreview(); sendDraftUpdate(); };
-    card.querySelector('[data-act="addsrc"]').onclick = () => { t.sources.push(''); dirty=true; renderTemplateEntries(); };
+    card.querySelector('[data-act="addsrc"]').onclick = () => { t.sources.push(''); dirty=true; renderTemplateEntries(); sendDraftUpdate(); };
     card.querySelector('[data-act="upload"]').onclick = async () => {
       const file = card.querySelector('[data-upload]').files[0];
       if (!file) return showStatus('Choose an image file first','error');
@@ -408,6 +347,7 @@ function renderTemplateEntries() {
         t.sources.push(res.url);
         dirty = true;
         renderTemplateEntries(); drawPreview();
+        sendDraftUpdate();
         showStatus('Image uploaded: ' + res.filename, 'ok');
       } catch(e) { showStatus(e.message,'error'); }
     };
@@ -477,7 +417,10 @@ async function publishCurrent() {
   try {
     if (dirty) await saveCurrent();
     if (dirty) return; // save failed
-    const saved = await api('/api/templates/' + encodeURIComponent(current.slug) + '/publish', { method:'POST', body:{} });
+    const saved = await api('/api/templates/' + encodeURIComponent(current.slug) + '/publish', {
+      method: 'POST',
+      body: { expected_updated_at: current.updated_at }
+    });
     const collapsed = (ensureDocument().templates || []).map(t => !!ui(t).collapsed);
     current = saved; current.isNew = false; dirty = false;
     (ensureDocument().templates || []).forEach((t, i) => { ui(t).collapsed = !!collapsed[i]; });
@@ -485,6 +428,23 @@ async function publishCurrent() {
     await refreshTemplates();
     renderList(); renderEditor(); drawPreview();
   } catch(e) { showStatus(e.message, 'error'); }
+}
+
+async function rollbackCurrent() {
+  if (!current || current.isNew) return;
+  if (!confirm(`Rollback the published version of "${current.slug}" to the previous published version?`)) return;
+  try {
+    const saved = await api('/api/templates/' + encodeURIComponent(current.slug) + '/rollback', {
+      method: 'POST',
+      body: { expected_updated_at: current.updated_at }
+    });
+    const collapsed = (ensureDocument().templates || []).map(t => !!ui(t).collapsed);
+    current = saved; current.isNew = false; dirty = false;
+    (ensureDocument().templates || []).forEach((t, i) => { ui(t).collapsed = !!collapsed[i]; });
+    showStatus('Rolled back published version', 'ok');
+    await refreshTemplates();
+    renderList(); renderEditor(); drawPreview();
+  } catch (e) { showStatus(e.message, 'error'); }
 }
 
 async function saveCurrent() {
@@ -500,14 +460,20 @@ async function saveCurrent() {
   try {
     const collapsed = (doc.templates || []).map(t => !!ui(t).collapsed);
     let saved;
-    const payload = { title: current.title, document: doc, canvas_page_url: current.canvas_page_url, canvas_image_url: current.canvas_image_url };
+    const payload = {
+      title: current.title,
+      document: doc,
+      canvas_page_url: current.canvas_page_url,
+      canvas_image_url: current.canvas_image_url,
+      expected_updated_at: current.updated_at
+    };
     if (current.isNew) {
       saved = await api('/api/templates', { method:'POST', body: { slug: current.slug, ...payload } });
     } else {
       saved = await api('/api/templates/' + encodeURIComponent(current.slug), { method:'PUT', body: payload });
     }
     current = saved; current.isNew = false; dirty = false;
-    (current.document?.templates || []).forEach((t, i) => { ui(t).collapsed = !!collapsed[i]; });
+    (ensureDocument().templates || []).forEach((t, i) => { ui(t).collapsed = !!collapsed[i]; });
     showStatus('Draft saved', 'ok');
     await refreshTemplates();
     renderList(); renderEditor(); drawPreview();
@@ -730,8 +696,17 @@ function connectWs() {
     if (type === 'draft_update' || type === 'draft_saved') {
       const by = msg.by || 'someone';
       const slug = msg.slug || '';
-      if (by !== wsHelloUser) wsLog(`${by} updated draft ${slug}`);
-      if (current && current.slug === slug && by !== wsHelloUser && msg.draft_document) {
+      const isSelf = by === wsHelloUser;
+      if (!isSelf) wsLog(`${by} updated draft ${slug}`);
+
+      // Always track server timestamps for the currently open template so save/publish
+      // conflict checks don't go stale after WS autosaves.
+      if (current && current.slug === slug) {
+        if (msg.updated_at !== undefined) current.updated_at = msg.updated_at;
+        if (msg.published_at !== undefined) current.published_at = msg.published_at;
+      }
+
+      if (current && current.slug === slug && !isSelf && msg.draft_document) {
         const collapsed = (ensureDocument().templates || []).map(t => !!ui(t).collapsed);
         const active = document.activeElement;
         const isTyping = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT') && active.closest('#editor');
@@ -756,7 +731,7 @@ function connectWs() {
         } finally {
           applyingRemoteDraft = false;
         }
-      } else if (by !== wsHelloUser) {
+      } else if (!isSelf) {
         try { await refreshTemplates(); } catch {}
       }
       return;
@@ -836,24 +811,24 @@ function bind() {
       sendDraftUpdate();
     }
   });
-  $('setupBtn').onclick = async () => { try { await api('/api/setup', {method:'POST', body:{username:$('setupUser').value, password:$('setupPass').value}}); showStatus('Admin created','ok'); await loadMe(); } catch(e){ showStatus(e.message,'error'); } };
-  $('loginBtn').onclick = async () => { try { await api('/api/login', {method:'POST', body:{username:$('loginUser').value, password:$('loginPass').value}}); showStatus('Logged in','ok'); await loadMe(); } catch(e){ showStatus(e.message,'error'); } };
+  $('discordLoginBtn').onclick = () => { window.location.href = '/api/auth/discord/login'; };
   $('logoutBtn').onclick = async () => { try { await api('/api/logout', {method:'POST'}); showStatus('Logged out','ok'); await loadMe(); } catch(e){ showStatus(e.message,'error'); } };
-  $('refreshBtn').onclick = async () => { try { await refreshTemplates(); if (me?.is_admin) await refreshUsers(); showStatus('Refreshed','ok'); } catch(e){ showStatus(e.message,'error'); } };
+  $('refreshBtn').onclick = async () => { try { await refreshTemplates(); if (isManagement()) await refreshUsers(); showStatus('Refreshed','ok'); } catch(e){ showStatus(e.message,'error'); } };
   $('newTemplateBtn').onclick = () => { current = newTemplateMeta(); dirty=false; canvasBg=null; renderList(); renderEditor(); drawPreview(); };
   $('saveBtn').onclick = saveCurrent;
   $('publishBtn').onclick = publishCurrent;
+  $('rollbackBtn').onclick = rollbackCurrent;
   $('deleteBtn').onclick = deleteCurrent;
   $('addWhitelistBtn').onclick = () => { if (!current) return; ensureDocument().whitelist.push({name:'',url:''}); dirty=true; renderWhitelist(); sendDraftUpdate(); };
-  $('addTemplateBtn').onclick = () => { if (!current) return; ensureDocument().templates.unshift({name:'',sources:[],x:0,y:0,frameWidth:null,frameHeight:null,frameCount:1,secondsPerFrame:null,startTimestamp:0,looping:null,priority:null,blinkingPeriodMillis:null}); dirty=true; renderTemplateEntries(); drawPreview(); sendDraftUpdate(); sendDraftUpdate(); };
+  $('addTemplateBtn').onclick = () => { if (!current) return; ensureDocument().templates.unshift({name:'',sources:[],x:0,y:0,frameWidth:null,frameHeight:null,frameCount:1,secondsPerFrame:null,startTimestamp:0,looping:null,priority:null,blinkingPeriodMillis:null}); dirty=true; renderTemplateEntries(); drawPreview(); sendDraftUpdate(); };
   $('collapseAllTemplatesBtn').onclick = () => {
     if (!current) return;
     const doc = ensureDocument();
     doc.templates.forEach(t => { ui(t).collapsed = true; });
     renderTemplateEntries();
   };
-  $('slug').oninput = (e) => { if (current?.isNew) { current.slug = e.target.value; $('publicUrl').value = current.slug ? (location.origin + '/t/' + encodeURIComponent(current.slug.trim()) + '.json') : ''; dirty=true; renderList(); } };
-  $('title').oninput = (e) => { if (!current) return; current.title = e.target.value; dirty=true; renderList(); };
+  $('slug').oninput = (e) => { if (current?.isNew) { current.slug = e.target.value; $('publicUrl').value = current.slug ? (location.origin + '/t/' + encodeURIComponent(current.slug.trim()) + '.json') : ''; dirty=true; renderList(); updatePxlsUi(); } };
+  $('title').oninput = (e) => { if (!current) return; current.title = e.target.value; dirty=true; renderList(); updatePxlsUi(); };
   $('faction').oninput = (e) => { if (!current) return; ensureDocument().faction = e.target.value; dirty=true; };
   $('contact').oninput = (e) => { if (!current) return; ensureDocument().contact = e.target.value; dirty=true; };
   $('canvasPageUrl').oninput = (e) => { if (!current) return; current.canvas_page_url = e.target.value.trim() || null; dirty=true; const inferred = inferCanvasImageUrl(current.canvas_page_url, $('canvasImageUrl').value); if (inferred && !$('canvasImageUrl').value.trim()) $('canvasImageUrl').placeholder = inferred; };
@@ -878,25 +853,42 @@ function bind() {
     await loadCanvasBackground(img, { refresh: true, keepView: true });
   };
   $('clearCanvasBtn').onclick = () => { canvasBg = null; if (current) { current.canvas_page_url = null; current.canvas_image_url = null; $('canvasPageUrl').value=''; $('canvasImageUrl').value=''; dirty=true; } drawPreview(); showStatus('Canvas background cleared', 'ok'); };
+  $('pxlsCanvasBase').oninput = () => updatePxlsUi();
+  $('copyPxlsLinkBtn').onclick = async () => {
+    const v = $('pxlsLink').value.trim();
+    if (!v) return showStatus('No pxls link to copy (set pxls canvas URL and load template images for bounds).', 'error');
+    try { await navigator.clipboard.writeText(v); showStatus('Pxls link copied', 'ok'); }
+    catch { $('pxlsLink').select(); document.execCommand('copy'); showStatus('Pxls link copied', 'ok'); }
+  };
+  $('openPxlsOverlayBtn').onclick = () => {
+    const v = $('pxlsOverlayUrl').value.trim();
+    if (!v) return showStatus('No overlay URL (save template first).', 'error');
+    window.open(v, '_blank');
+  };
   $('metricsBtn').onclick = () => showMetrics();
   $('closeMetricsBtn').onclick = () => closeMetrics();
   $('lockTemplateMove').onchange = (e) => { lockTemplateMove = !!e.target.checked; };
-  $('changePwBtn').onclick = async () => {
+  $('saveAccessBtn').onclick = async () => {
     try {
-      if (!me?.authenticated) return;
-      // need own user id - fetch from users list if admin, else use /api/me only doesn't return id; get via /api/users self not available. Easier: add /api/me/id by looking up.
-      const my = await api('/api/me/details');
-      await api('/api/users/' + encodeURIComponent(my.id) + '/password', {method:'POST', body:{password:$('newPassword').value}});
-      $('newPassword').value=''; showStatus('Password changed','ok');
-    } catch(e) { showStatus(e.message,'error'); }
+      const discordId = $('accessDiscordId').value.trim();
+      const username = $('accessUsername').value.trim();
+      const type = $('accessType').value;
+      const access = type === 'template'
+        ? { type: 'template', slug: $('accessTemplateSlug').value.trim() }
+        : { type };
+      await api('/api/users', { method: 'POST', body: { discord_id: discordId, username: username || null, access } });
+      $('accessDiscordId').value = '';
+      $('accessUsername').value = '';
+      $('accessTemplateSlug').value = '';
+      showStatus('Access saved', 'ok');
+      await refreshUsers();
+    } catch (e) { showStatus(e.message, 'error'); }
   };
-  $('createUserBtn').onclick = async () => {
-    try {
-      await api('/api/users', {method:'POST', body:{username:$('newUserName').value, password:$('newUserPass').value, is_admin:$('newUserAdmin').checked}});
-      $('newUserName').value=''; $('newUserPass').value=''; $('newUserAdmin').checked=false;
-      showStatus('User created','ok'); await refreshUsers();
-    } catch(e) { showStatus(e.message,'error'); }
+
+  $('accessType').onchange = () => {
+    $('accessTemplateSlug').style.display = $('accessType').value === 'template' ? '' : 'none';
   };
+  $('accessTemplateSlug').style.display = $('accessType').value === 'template' ? '' : 'none';
 }
 
 // Canvas preview
@@ -1174,6 +1166,7 @@ function drawPreview() {
   ctx.restore();
   $('previewInfo').textContent = info + (templatesArr.length ? ` | ${templatesArr.length} template(s)` : '');
   scheduleProgressCompute();
+  updatePxlsUi();
 }
 
 let dragMode = null; // { kind:'pan', ... } | { kind:'template', index, template, offsetX, offsetY }
@@ -1264,6 +1257,3 @@ canvas.addEventListener('wheel', (e) => {
 bind();
 resizeCanvas();
 loadMe().catch(e => showStatus(e.message, 'error'));
-</script>
-</body>
-</html>

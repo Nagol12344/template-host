@@ -1,0 +1,19 @@
+# Rust build output
+/target/
+
+# Local runtime data (users, sessions, templates, images, metrics)
+/data/
+
+# Environment/config secrets
+.env
+.env.*
+!.env.example
+
+# OS/editor junk
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
